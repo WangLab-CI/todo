@@ -10,106 +10,151 @@ insert into auth.users(id,email,raw_user_meta_data) values
  ('00000000-0000-0000-0000-00000000000c','random@gmail.com','{}'),
  ('00000000-0000-0000-0000-00000000000d','pd@lab.org','{"name":"Postdoc"}')
   on conflict (id) do nothing;
--- (test_rls.sql may have toggled random@gmail.com; make sure it is pending)
-update public.profiles set role = 'pending' where email = 'random@gmail.com';
+
+do $$ begin
+  assert (select count(*) from todo_people) = 3, 'members who signed in are on the roster (stranger is not)';
+  assert (select user_id from todo_people where email = 'stu@lab.org') = '00000000-0000-0000-0000-00000000000b', 'linked to account';
+  assert (select name from todo_people where email = 'pi@lab.org') = 'The PI', 'name from profile';
+end $$;
 
 set role authenticated;
 
--- ---- PI (admin): writes on any page, grants access
+-- ---- PI (admin): adds a person who has not joined yet, and records items for them
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000a","role":"authenticated"}',false);
-insert into todo_members(user_id, color) values ('00000000-0000-0000-0000-00000000000a', '#3A86FF');
-insert into todo_members(user_id, color) values ('00000000-0000-0000-0000-00000000000b', '#d1495b');  -- admin sets someone else's colour
-insert into todo_items(owner_id, title, meeting_date) values
-  ('00000000-0000-0000-0000-00000000000b', 'Run qPCR on batch 3', '2026-11-28'),
-  ('00000000-0000-0000-0000-00000000000d', 'Draft figure 2', '2026-11-28'),
-  ('00000000-0000-0000-0000-00000000000a', 'Review student report', '2026-11-28');
+insert into todo_people(email, name, color) values (' New.Student@Lab.org ', 'New Student', '#3A86FF');
+insert into todo_items(person_id, title, meeting_date)
+  select id, 'Read the lab handbook', '2026-11-28' from todo_people where email = 'new.student@lab.org';
+insert into todo_items(person_id, title)
+  select id, 'Run qPCR on batch 3' from todo_people where email = 'stu@lab.org';
+insert into todo_items(person_id, title)
+  select id, 'Draft figure 2' from todo_people where email = 'pd@lab.org';
+update todo_people set color = '#d1495b' where email = 'stu@lab.org';       -- admin sets someone's colour
 do $$ begin
-  assert (select color from todo_members where user_id='00000000-0000-0000-0000-00000000000a')='#3a86ff', 'colour lowercased';
-  assert (select count(*) from todo_items)=3, 'admin added items on three pages';
-  assert (select created_by from todo_items where title='Draft figure 2')='00000000-0000-0000-0000-00000000000a', 'creator stamped';
+  assert (select email from todo_people where name = 'New Student') = 'new.student@lab.org', 'email normalised';
+  assert (select color from todo_people where name = 'New Student') = '#3a86ff', 'colour lowercased';
+  assert (select user_id from todo_people where name = 'New Student') is null, 'not joined yet';
+  assert (select count(*) from todo_items) = 3, 'admin added items, including for someone not yet joined';
+  begin insert into todo_people(email) values ('not-an-email'); assert false, 'invalid email rejected';
+  exception when check_violation then null; end;
+  begin insert into todo_people(email) values ('stu@lab.org'); assert false, 'duplicate email rejected';
+  exception when unique_violation then null; end;
 end $$;
 
--- ---- student (member): own page writable, others read-only
+-- ---- student (member)
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000b","role":"authenticated"}',false);
-insert into todo_items(owner_id, title, created_by) values
-  ('00000000-0000-0000-0000-00000000000b', 'Order antibodies', '00000000-0000-0000-0000-00000000000a');  -- spoofed creator
+insert into todo_items(person_id, title, created_by)
+  select id, 'Order antibodies', '00000000-0000-0000-0000-00000000000a' from todo_people where email = 'stu@lab.org';
 update todo_items set done = true where title = 'Run qPCR on batch 3';
-update todo_items set done = true where title = 'Draft figure 2';        -- not theirs: silently 0 rows
-delete from todo_items where title = 'Run qPCR on batch 3';              -- created by PI: 0 rows
+update todo_items set done = true where title in ('Draft figure 2', 'Read the lab handbook');   -- not theirs: 0 rows
+delete from todo_items where title = 'Run qPCR on batch 3';                                     -- added by PI: 0 rows
+update todo_people set color = '#6a994e', name = 'Stu' where email = 'stu@lab.org';
+update todo_people set color = '#000000' where email = 'pi@lab.org';                            -- not theirs: 0 rows
 do $$ begin
-  assert (select count(*) from todo_items)=4, 'member reads all pages';
-  assert (select created_by from todo_items where title='Order antibodies')='00000000-0000-0000-0000-00000000000b', 'creator cannot be spoofed';
-  assert (select done from todo_items where title='Run qPCR on batch 3'), 'member checks own item';
-  assert (select done_by from todo_items where title='Run qPCR on batch 3')='00000000-0000-0000-0000-00000000000b', 'done_by stamped';
-  assert (select done_at from todo_items where title='Run qPCR on batch 3') is not null, 'done_at stamped';
-  assert not (select done from todo_items where title='Draft figure 2'), 'member cannot check others items';
-  assert exists (select 1 from todo_items where title='Run qPCR on batch 3'), 'member cannot delete item created by PI';
-  begin insert into todo_items(owner_id, title) values ('00000000-0000-0000-0000-00000000000d', 'x');
-    assert false, 'member insert on other page should fail';
+  assert (select count(*) from todo_people) = 4, 'member reads the roster';
+  assert (select count(*) from todo_items) = 4, 'member reads all lists';
+  assert (select created_by from todo_items where title = 'Order antibodies') = '00000000-0000-0000-0000-00000000000b', 'creator cannot be spoofed';
+  assert (select done from todo_items where title = 'Run qPCR on batch 3'), 'member ticks own item';
+  assert (select done_by from todo_items where title = 'Run qPCR on batch 3') = '00000000-0000-0000-0000-00000000000b', 'done_by stamped';
+  assert not (select done from todo_items where title = 'Draft figure 2'), 'cannot tick others items';
+  assert not (select done from todo_items where title = 'Read the lab handbook'), 'cannot tick a not-yet-joined persons items';
+  assert exists (select 1 from todo_items where title = 'Run qPCR on batch 3'), 'cannot delete item added by PI';
+  assert (select color from todo_people where email = 'stu@lab.org') = '#6a994e', 'member changes own colour';
+  assert (select name from todo_people where email = 'stu@lab.org') = 'Stu', 'member changes own display name';
+  assert (select color from todo_people where email = 'pi@lab.org') is null, 'cannot change others colour';
+  begin update todo_people set active = false where email = 'stu@lab.org'; assert false, 'member cannot hide self';
   exception when insufficient_privilege then null; end;
-  begin update todo_items set owner_id='00000000-0000-0000-0000-00000000000d' where title='Order antibodies';
-    assert false, 'member cannot move item to another page';
+  begin update todo_people set email = 'x@y.org' where email = 'stu@lab.org'; assert false, 'member cannot change email';
   exception when insufficient_privilege then null; end;
-  begin insert into todo_editors(page_user, editor) values ('00000000-0000-0000-0000-00000000000d','00000000-0000-0000-0000-00000000000b');
+  begin insert into todo_people(email) values ('friend@lab.org'); assert false, 'member cannot add people';
+  exception when insufficient_privilege then null; end;
+  begin insert into todo_items(person_id, title) select id, 'x' from todo_people where email = 'new.student@lab.org';
+    assert false, 'member cannot add to someone elses list';
+  exception when insufficient_privilege then null; end;
+  begin update todo_items set person_id = (select id from todo_people where email = 'pd@lab.org') where title = 'Order antibodies';
+    assert false, 'member cannot move item to another list';
+  exception when insufficient_privilege then null; end;
+  begin insert into todo_editors(page_person, editor) select id, '00000000-0000-0000-0000-00000000000b' from todo_people where email = 'pd@lab.org';
     assert false, 'member cannot grant access';
   exception when insufficient_privilege then null; end;
-  update todo_members set color = '#000000' where user_id = '00000000-0000-0000-0000-00000000000a';
-  assert (select color from todo_members where user_id='00000000-0000-0000-0000-00000000000a')='#3a86ff', 'member cannot change others colour';
-  update todo_members set color = '#6a994e' where user_id = '00000000-0000-0000-0000-00000000000b';
-  assert (select color from todo_members where user_id='00000000-0000-0000-0000-00000000000b')='#6a994e', 'member changes own colour';
-  begin insert into todo_members(user_id, color) values ('00000000-0000-0000-0000-00000000000d', '#111111');
-    assert false, 'member cannot set colour for someone else';
-  exception when insufficient_privilege then null; end;
-  begin update todo_members set color = 'red' where user_id = '00000000-0000-0000-0000-00000000000b';
-    assert false, 'invalid colour rejected';
-  exception when check_violation then null; end;
 end $$;
-update todo_items set done = false where title = 'Run qPCR on batch 3';
-delete from todo_items where title = 'Order antibodies';                  -- own item: allowed
-do $$ begin
-  assert (select done_at from todo_items where title='Run qPCR on batch 3') is null, 'unchecking clears done_at';
-  assert not exists (select 1 from todo_items where title='Order antibodies'), 'member deletes own item';
-end $$;
+delete from todo_items where title = 'Order antibodies';
+do $$ begin assert not exists (select 1 from todo_items where title = 'Order antibodies'), 'member deletes own item'; end $$;
 
--- ---- PI grants the postdoc write access to the student's page
+-- ---- the new student signs in BEFORE being allowlisted: not linked; approved later: linked
+reset role;
+insert into auth.users(id, email, raw_user_meta_data) values ('00000000-0000-0000-0000-00000000000e', 'new.student@lab.org', '{"name":"Newbie"}');
+do $$ begin
+  assert (select user_id from todo_people where email = 'new.student@lab.org') is null, 'pending account not linked';
+end $$;
+set role authenticated;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000a","role":"authenticated"}',false);
-insert into todo_editors(page_user, editor) values ('00000000-0000-0000-0000-00000000000b','00000000-0000-0000-0000-00000000000d');
-
-select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000d","role":"authenticated"}',false);
-insert into todo_items(owner_id, title) values ('00000000-0000-0000-0000-00000000000b', 'Show postdoc the FACS gating');
-update todo_items set done = true where title = 'Run qPCR on batch 3';
+insert into allowlist(email, role) values ('new.student@lab.org', 'member');
 do $$ begin
-  assert exists (select 1 from todo_items where title='Show postdoc the FACS gating'), 'delegate adds on granted page';
-  assert (select done_by from todo_items where title='Run qPCR on batch 3')='00000000-0000-0000-0000-00000000000d', 'delegate checks item';
-  begin insert into todo_items(owner_id, title) values ('00000000-0000-0000-0000-00000000000a', 'x');
-    assert false, 'delegate still cannot write PI page';
-  exception when insufficient_privilege then null; end;
+  assert (select user_id from todo_people where email = 'new.student@lab.org') = '00000000-0000-0000-0000-00000000000e', 'linked once approved';
+  assert (select name from todo_people where email = 'new.student@lab.org') = 'New Student', 'admin-given name kept';
+  assert (select count(*) from todo_people where email = 'new.student@lab.org') = 1, 'no duplicate row';
+end $$;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000e","role":"authenticated"}',false);
+update todo_items set done = true where title = 'Read the lab handbook';
+insert into todo_items(person_id, title) select id, 'Book induction' from todo_people where email = 'new.student@lab.org';
+do $$ begin
+  assert (select done from todo_items where title = 'Read the lab handbook'), 'new member ticks item recorded before they joined';
+  assert exists (select 1 from todo_items where title = 'Book induction'), 'new member adds to own list';
 end $$;
 
--- PI revokes; postdoc loses write access
+-- ---- someone already allowlisted who signs in for the first time claims the admin-made row
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000a","role":"authenticated"}',false);
+insert into allowlist(email, role) values ('visitor@lab.org', 'member');
+insert into todo_people(email, name) values ('visitor@lab.org', 'Visiting Student');
+reset role;
+insert into auth.users(id, email, raw_user_meta_data) values ('00000000-0000-0000-0000-00000000000f', 'visitor@lab.org', '{}');
+do $$ begin
+  assert (select user_id from todo_people where email = 'visitor@lab.org') = '00000000-0000-0000-0000-00000000000f', 'claimed on first sign-in';
+end $$;
+set role authenticated;
+
+-- ---- delegation: PI lets the postdoc edit the student's list, then revokes it
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000a","role":"authenticated"}',false);
+insert into todo_editors(page_person, editor) select id, '00000000-0000-0000-0000-00000000000d' from todo_people where email = 'stu@lab.org';
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000d","role":"authenticated"}',false);
+insert into todo_items(person_id, title) select id, 'Show the FACS gating' from todo_people where email = 'stu@lab.org';
+do $$ begin
+  assert exists (select 1 from todo_items where title = 'Show the FACS gating'), 'delegate adds on granted list';
+  begin insert into todo_items(person_id, title) select id, 'x' from todo_people where email = 'pi@lab.org';
+    assert false, 'delegate still cannot write PI list';
+  exception when insufficient_privilege then null; end;
+end $$;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000a","role":"authenticated"}',false);
 delete from todo_editors;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000d","role":"authenticated"}',false);
 do $$ begin
-  begin insert into todo_items(owner_id, title) values ('00000000-0000-0000-0000-00000000000b', 'x');
+  begin insert into todo_items(person_id, title) select id, 'x' from todo_people where email = 'stu@lab.org';
     assert false, 'revoked delegate insert should fail';
   exception when insufficient_privilege then null; end;
+end $$;
+
+-- ---- admin hides and removes people
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000a","role":"authenticated"}',false);
+update todo_people set active = false where email = 'visitor@lab.org';
+insert into todo_items(person_id, title) select id, 'temp' from todo_people where email = 'visitor@lab.org';
+delete from todo_people where email = 'visitor@lab.org';
+do $$ begin
+  assert not exists (select 1 from todo_items where title = 'temp'), 'removing a person removes their items';
 end $$;
 
 -- ---- pending outsider sees nothing
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000c","role":"authenticated"}',false);
 do $$ begin
-  assert (select count(*) from todo_items)=0, 'pending sees no items';
-  assert (select count(*) from todo_members)=0, 'pending sees no colours';
-  begin insert into todo_items(owner_id, title) values ('00000000-0000-0000-0000-00000000000c', 'x');
-    assert false, 'pending cannot add to own page';
-  exception when insufficient_privilege then null; end;
+  assert (select count(*) from todo_items) = 0, 'pending sees no items';
+  assert (select count(*) from todo_people) = 0, 'pending sees no roster';
 end $$;
 
 -- ---- anon sees nothing
 reset role; set role anon;
 do $$ begin
   begin perform 1 from todo_items; assert false, 'anon read should fail';
+  exception when insufficient_privilege then null; end;
+  begin perform 1 from todo_people; assert false, 'anon roster read should fail';
   exception when insufficient_privilege then null; end;
 end $$;
 reset role;
