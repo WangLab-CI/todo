@@ -15,7 +15,7 @@ const DB = window.__MOCK_DB__ = {
     { id: '00000000-0000-0000-0000-00000000000c', email: 'new@x.org', full_name: 'Newcomer', role: 'pending', created_at: now() },
   ],
   allowlist: [{ email: 'pi@lab.org', role: 'admin', created_at: now() }, { email: 'stu@lab.org', role: 'member', created_at: now() }],
-  todo_items: [], todo_members: [], todo_editors: [], access_log: [],
+  todo_items: [], todo_people: [], todo_editors: [], access_log: [],
   papers: [], paper_notes: [], paper_links: [], products: [], product_projects: [], product_events: [], projects: [], project_versions: [], project_papers: [], project_updates: [],
 };
 const P1 = uuid(), P2 = uuid(), PR1 = uuid();
@@ -26,6 +26,17 @@ DB.papers.push(
 DB.projects.push({ id: PR1, title: 'Organoid TP53 screen', status: 'idea', summary: 'Seed summary', hypothesis: 'H0', rationale: '', aims: '', open_questions: '', next_steps: '', tags: ['tp53'], owner_id: ME, collaborators: [], version: 1, last_change_note: null, last_edited_by: ME, created_at: now(), updated_at: now() });
 DB.project_versions.push({ id: 1, project_id: PR1, version: 1, snapshot: { ...DB.projects[0] }, change_note: 'Created', edited_by: ME, created_at: now() });
 DB.project_papers.push({ project_id: PR1, paper_id: P1, relation: 'supports', note: 'key', added_by: ME, created_at: now() });
+
+// To-do roster: everyone with access, as todo_people_sync() would have added them.
+function linkPeople() {   // mimic todo_people_sync(): members claim or join the roster
+  for (const pr of DB.profiles) {
+    if (pr.role === 'pending') continue;
+    const tp = DB.todo_people.find((x) => x.email === pr.email);
+    if (tp) tp.user_id = tp.user_id || pr.id;
+    else DB.todo_people.push({ id: uuid(), email: pr.email, name: pr.full_name, color: null, user_id: pr.id, active: true, created_by: null, created_at: now() });
+  }
+}
+linkPeople();
 
 const CONTENT = ['title', 'status', 'summary', 'hypothesis', 'rationale', 'aims', 'open_questions', 'next_steps', 'tags', 'collaborators', 'owner_id'];
 const DEFAULTS = {
@@ -39,12 +50,12 @@ const DEFAULTS = {
   product_projects: () => ({ created_at: now() }),
   product_events: () => ({ id: uuid(), payload: {}, created_by: ME, created_at: now() }),
   todo_items: () => ({ id: uuid(), details: '', due_date: null, done: false, done_at: null, done_by: null, created_by: ME, created_at: now(), updated_at: now() }),
-  todo_members: () => ({ updated_by: ME, updated_at: now() }),
+  todo_people: () => ({ id: uuid(), name: null, color: null, user_id: null, active: true, created_by: ME, created_at: now() }),
   access_log: () => ({ user_id: ME, ip: '203.0.113.5', created_at: now() }),
   todo_editors: () => ({ granted_by: ME, created_at: now() }),
   paper_links: () => ({ created_by: ME, created_at: now(), score: null, shared: null, note: null }),
 };
-const UNIQUE = { papers: [['id'], ['doi'], ['pmid'], ['arxiv_id']], paper_links: [['source_id', 'target_id', 'kind']], product_events: [['product_id', 'external_id']], product_projects: [['product_id', 'project_id']], paper_notes: [['paper_id', 'user_id']], project_papers: [['project_id', 'paper_id']], allowlist: [['email']], todo_members: [['user_id']], todo_editors: [['page_user', 'editor']] };
+const UNIQUE = { papers: [['id'], ['doi'], ['pmid'], ['arxiv_id']], paper_links: [['source_id', 'target_id', 'kind']], product_events: [['product_id', 'external_id']], product_projects: [['product_id', 'project_id']], paper_notes: [['paper_id', 'user_id']], project_papers: [['project_id', 'paper_id']], allowlist: [['email']], todo_people: [['email'], ['user_id']], todo_editors: [['page_person', 'editor']] };
 
 function snapshot(p, note) {
   const { last_change_note, version, created_at, updated_at, last_edited_by, ...snap } = p;
@@ -140,6 +151,10 @@ class Q {
       const made = [];
       for (const p of this.payload) {
         const row = { ...(DEFAULTS[this.t]?.() || {}), ...p };
+        if (this.t === 'todo_people') {   // mimic todo_person_stamp()
+          row.email = String(row.email).trim().toLowerCase();
+          row.user_id = row.user_id || DB.profiles.find((x) => x.email === row.email && x.role !== 'pending')?.id || null;
+        }
         const clash = this.violates(row);
         if (clash) {
           if (this.op === 'upsert' && this.ignoreDup) continue;
@@ -148,7 +163,7 @@ class Q {
         }
         DB[this.t].push(row); made.push(row);
         if (this.t === 'projects') snapshot(row, 'Created');
-        if (this.t === 'allowlist') DB.profiles.filter((x) => x.email === row.email).forEach((x) => (x.role = row.role));
+        if (this.t === 'allowlist') { DB.profiles.filter((x) => x.email === row.email).forEach((x) => (x.role = row.role)); linkPeople(); }
       }
       return this.finish(made.map((r) => project(r, this.t, this.cols)));
     }
@@ -173,6 +188,7 @@ class Q {
       rows = this.matchRows();
       DB[this.t] = DB[this.t].filter((r) => !rows.includes(r));
       if (this.t === 'allowlist') rows.forEach((a) => DB.profiles.filter((p) => p.email === a.email).forEach((p) => (p.role = 'pending')));
+      if (this.t === 'todo_people') DB.todo_items = DB.todo_items.filter((i) => !rows.some((r) => r.id === i.person_id));
       return { data: null, error: null };
     }
   }

@@ -43,6 +43,8 @@ const ok = (msg) => console.log(`  ✓ ${++step}. ${msg}`);
 const shot = (page, n) => page.screenshot({ path: path.join(process.env.SHOT_DIR || '/tmp', `todo-${n}.png`) });
 const db = (page, expr) => page.evaluate(`(() => { const DB = window.__MOCK_DB__; return ${expr}; })()`);
 const col = (id) => `.mcol:has(a.mname[href="#/m/${id}"])`;
+const pidOf = (page, email) => db(page, `DB.todo_people.find((p) => p.email === '${email}').id`);
+let P, S;   // roster ids of the PI and the student (new on every page load)
 
 let page;
 try {
@@ -50,55 +52,56 @@ try {
   page = await newPage();
   await page.goto(BASE + '#/');
   await page.waitForSelector('.mcol');
+  P = await pidOf(page, 'pi@lab.org'); S = await pidOf(page, 'stu@lab.org');
   if ((await page.locator('.mcol').count()) !== 2) throw new Error('expected 2 member columns (pending user hidden)');
-  if ((await db(page, 'DB.todo_members.length')) !== 2) throw new Error('admin should save default colours for everyone');
-  const [c1, c2] = await db(page, 'DB.todo_members.map((r) => r.color)');
+  if ((await db(page, 'DB.todo_people.filter((p) => p.color).length')) !== 2) throw new Error('admin should save default colours for everyone');
+  const [c1, c2] = await db(page, 'DB.todo_people.map((r) => r.color)');
   if (c1 === c2) throw new Error('default colours should differ');
   ok('board shows one coloured column per member; default colours saved and distinct');
   const logged = await db(page, 'DB.access_log.map((r) => r.site + ":" + r.event).join()');
   if (logged !== 'todo:visit') throw new Error(`expected one to-do visit in the access log, got "${logged}"`);
   ok('visit recorded in the access log');
 
-  await page.fill(`form[data-add="${STU}"] [name=title]`, 'Run qPCR on batch 3');
-  await page.press(`form[data-add="${STU}"] [name=title]`, 'Enter');
-  await page.waitForSelector(`${col(STU)} .item:has-text("Run qPCR on batch 3")`);
-  await page.waitForSelector(`${col(STU)} .item:has-text("added by Test")`);
-  if ((await page.inputValue(`form[data-add="${STU}"] [name=title]`)) !== '') throw new Error('add box should clear');
+  await page.fill(`form[data-add="${S}"] [name=title]`, 'Run qPCR on batch 3');
+  await page.press(`form[data-add="${S}"] [name=title]`, 'Enter');
+  await page.waitForSelector(`${col(S)} .item:has-text("Run qPCR on batch 3")`);
+  await page.waitForSelector(`${col(S)} .item:has-text("added by Test")`);
+  if ((await page.inputValue(`form[data-add="${S}"] [name=title]`)) !== '') throw new Error('add box should clear');
   ok('admin adds an item to a student’s list');
 
-  await page.fill(`form[data-add="${PI}"] [name=title]`, 'Review report <img src=x onerror=alert(1)> https://example.org/x');
-  await page.fill(`form[data-add="${PI}"] [name=due]`, '2020-01-01');
-  await page.click(`form[data-add="${PI}"] button`);
-  await page.waitForSelector(`${col(PI)} .item.overdue`);
+  await page.fill(`form[data-add="${P}"] [name=title]`, 'Review report <img src=x onerror=alert(1)> https://example.org/x');
+  await page.fill(`form[data-add="${P}"] [name=due]`, '2020-01-01');
+  await page.click(`form[data-add="${P}"] button`);
+  await page.waitForSelector(`${col(P)} .item.overdue`);
   if (await page.locator('.item img').count()) throw new Error('HTML in a title was rendered');
-  await page.waitForSelector(`${col(PI)} .item a[href="https://example.org/x"]`);
+  await page.waitForSelector(`${col(P)} .item a[href="https://example.org/x"]`);
   ok('own item with due date: overdue flagged; HTML escaped; links clickable');
 
-  await page.check(`${col(STU)} [data-check]`);
-  await page.waitForSelector(`${col(STU)} .item.done`);
+  await page.check(`${col(S)} [data-check]`);
+  await page.waitForSelector(`${col(S)} .item.done`);
   if (!(await db(page, `DB.todo_items.find((i) => i.title.startsWith('Run qPCR')).done`))) throw new Error('done not saved');
   ok('check off an item');
 
   await page.fill('#mdate', '2026-11-21');
   await page.dispatchEvent('#mdate', 'change');
   await page.waitForSelector('text=recorded under the meeting of');
-  await page.fill(`form[data-add="${STU}"] [name=title]`, 'Order antibodies');
-  await page.press(`form[data-add="${STU}"] [name=title]`, 'Enter');
-  await page.waitForSelector(`${col(STU)} .item:has-text("Order antibodies")`);
+  await page.fill(`form[data-add="${S}"] [name=title]`, 'Order antibodies');
+  await page.press(`form[data-add="${S}"] [name=title]`, 'Enter');
+  await page.waitForSelector(`${col(S)} .item:has-text("Order antibodies")`);
   if ((await db(page, `DB.todo_items.find((i) => i.title === 'Order antibodies').meeting_date`)) !== '2026-11-21') throw new Error('meeting date not used');
   await page.click('#mdate-today');
   ok('items recorded under a chosen meeting date');
 
-  await page.hover(`${col(STU)} .item:has-text("Order antibodies")`);
-  await page.click(`${col(STU)} .item:has-text("Order antibodies") [data-edit]`);
+  await page.hover(`${col(S)} .item:has-text("Order antibodies")`);
+  await page.click(`${col(S)} .item:has-text("Order antibodies") [data-edit]`);
   await page.fill('#edit [name=title]', 'Order CD8 antibodies');
   await page.fill('#edit [name=details]', 'Two clones; check stock first');
   await page.click('#edit button.primary');
-  await page.waitForSelector(`${col(STU)} .item:has-text("Order CD8 antibodies")`);
+  await page.waitForSelector(`${col(S)} .item:has-text("Order CD8 antibodies")`);
   ok('edit an item');
   await shot(page, 'board');
 
-  await page.click(`${col(STU)} a.mname`);
+  await page.click(`${col(S)} a.mname`);
   await page.waitForSelector('.member-head');
   await page.waitForSelector('text=Open (1)');
   await page.waitForSelector('text=Done (1)');
@@ -115,48 +118,84 @@ try {
 
   await page.goto(BASE + '#/settings');
   await page.waitForSelector('.tbl.colours');
-  const piColour = await db(page, `DB.todo_members.find((r) => r.user_id === '${PI}').color`);
-  await page.click(`[data-colour="${STU}"]`);
+  const piColour = await db(page, `DB.todo_people.find((r) => r.id === '${P}').color`);
+  await page.click(`[data-colour="${S}"]`);
   await page.click(`.palette .sw[data-c="${piColour}"]`);
   await page.waitForSelector('#warn:has-text("Same colour as")');
   await page.click('[data-a=save]');
   await page.waitForSelector('text=hard to tell apart');
   ok('identical colours are flagged');
-  await page.click(`[data-colour="${STU}"]`);
+  await page.click(`[data-colour="${S}"]`);
   await page.fill('#custom', '#2a9d8f');
   await page.dispatchEvent('#custom', 'input');
   await page.click('[data-a=save]');
   await page.waitForFunction(() => !document.body.innerText.includes('hard to tell apart'));
-  if ((await db(page, `DB.todo_members.find((r) => r.user_id === '${STU}').color`)) !== '#2a9d8f') throw new Error('colour not saved');
+  if ((await db(page, `DB.todo_people.find((r) => r.id === '${S}').color`)) !== '#2a9d8f') throw new Error('colour not saved');
   ok('admin changes a member’s colour');
 
-  await page.selectOption(`form.grant[data-page="${PI}"] select`, STU);
-  await page.click(`form.grant[data-page="${PI}"] button`);
-  await page.waitForSelector(`[data-revoke="${PI}|${STU}"]`);
+  await page.selectOption(`form.grant[data-page="${P}"] select`, STU);
+  await page.click(`form.grant[data-page="${P}"] button`);
+  await page.waitForSelector(`[data-revoke="${P}|${STU}"]`);
   if ((await db(page, 'DB.todo_editors.length')) !== 1) throw new Error('grant not saved');
-  await page.click(`[data-revoke="${PI}|${STU}"]`);
+  await page.click(`[data-revoke="${P}|${STU}"]`);
   await page.waitForFunction(() => !document.querySelector('[data-revoke]'));
   ok('admin grants and revokes edit access to another list');
   await shot(page, 'settings');
+
+  // add a person who has not joined yet; record an item for them; hide and show
+  await page.fill('#add-person [name=name]', 'Jane Newstart');
+  await page.fill('#add-person [name=email]', 'Jane.Newstart@Lab.org');
+  await page.click('#add-person button');
+  await page.waitForSelector('text=Jane Newstart added');
+  const J = await pidOf(page, 'jane.newstart@lab.org');
+  if (!(await db(page, `DB.allowlist.some((a) => a.email === 'jane.newstart@lab.org' && a.role === 'member')`))) throw new Error('allowlist not updated');
+  await page.waitForSelector(`.tbl.colours tr:has-text("Jane Newstart") :text("not signed in yet · can sign in")`);
+  await page.goto(BASE + '#/');
+  await page.waitForSelector(`${col(J)} .ro:has-text("not signed in yet")`);
+  await page.fill(`form[data-add="${J}"] [name=title]`, 'Complete safety training');
+  await page.press(`form[data-add="${J}"] [name=title]`, 'Enter');
+  await page.waitForSelector(`${col(J)} .item:has-text("Complete safety training")`);
+  ok('admin adds a person before they join (and to the allowlist) and records their to-dos');
+  await shot(page, 'board-new-person');
+  await page.goto(BASE + '#/settings');
+  await page.click(`[data-hide="${J}"]`);
+  await page.waitForSelector('details.hidden-people summary:has-text("Hidden (1)")');
+  await page.goto(BASE + '#/');
+  await page.waitForSelector('.mcol');
+  if (await page.locator(col(J)).count()) throw new Error('hidden person should not have a column');
+  await page.goto(BASE + '#/settings');
+  await page.click('details.hidden-people summary');
+  await page.click(`[data-show="${J}"]`);
+  await page.waitForFunction(() => !document.querySelector('details.hidden-people'));
+  await page.click(`[data-edit-person="${J}"]`);
+  await page.fill('#person [name=name]', 'Jane N.');
+  await page.click('#person button.primary');
+  await page.waitForSelector('.tbl.colours td:has-text("Jane N.")');
+  await page.click(`[data-remove-person="${J}"]`);
+  await page.click('.modal [data-a=yes]');
+  await page.waitForFunction(() => !document.body.innerText.includes('Jane N.'));
+  if (await db(page, `DB.todo_items.some((i) => i.title === 'Complete safety training')`)) throw new Error('removing a person should remove their items');
+  ok('admin hides, shows, renames and removes a person');
   await page.close();
 
   // ---------------- student (member) ----------------
   page = await newPage();
   await page.goto(BASE + '?as=b#/');
   await page.waitForSelector('.mcol');
-  if ((await db(page, 'DB.todo_members.length')) !== 1) throw new Error('member should save only their own colour');
-  if (await page.locator(`form[data-add="${PI}"]`).count()) throw new Error('member must not get an add box on the PI list');
-  await page.waitForSelector(`${col(PI)} .ro`);
-  await page.fill(`form[data-add="${STU}"] [name=title]`, 'Write methods section');
-  await page.press(`form[data-add="${STU}"] [name=title]`, 'Enter');
+  P = await pidOf(page, 'pi@lab.org'); S = await pidOf(page, 'stu@lab.org');
+  if ((await db(page, 'DB.todo_people.filter((p) => p.color).map((p) => p.email).join()')) !== 'stu@lab.org') throw new Error('member should save only their own colour');
+  if (await page.locator(`form[data-add="${P}"]`).count()) throw new Error('member must not get an add box on the PI list');
+  await page.waitForSelector(`${col(P)} .ro`);
+  await page.fill(`form[data-add="${S}"] [name=title]`, 'Write methods section');
+  await page.press(`form[data-add="${S}"] [name=title]`, 'Enter');
   await page.waitForSelector('.item:has-text("Write methods section")');
-  await page.evaluate(([pi, stu]) => {
+  await page.evaluate(([piPerson, stuPerson, piUser]) => {
     const t = new Date().toISOString();
     window.__MOCK_DB__.todo_items.push(
-      { id: crypto.randomUUID(), owner_id: pi, title: 'PI task', details: '', meeting_date: '2026-11-28', due_date: null, done: false, created_by: pi, created_at: t, updated_at: t },
-      { id: crypto.randomUUID(), owner_id: stu, title: 'Assigned by PI', details: '', meeting_date: '2026-11-28', due_date: null, done: false, created_by: pi, created_at: t, updated_at: t });
+      { id: crypto.randomUUID(), person_id: piPerson, title: 'PI task', details: '', meeting_date: '2026-11-28', due_date: null, done: false, created_by: piUser, created_at: t, updated_at: t },
+      { id: crypto.randomUUID(), person_id: stuPerson, title: 'Assigned by PI', details: '', meeting_date: '2026-11-28', due_date: null, done: false, created_by: piUser, created_at: t, updated_at: t });
     document.dispatchEvent(new Event('visibilitychange'));
-  }, [PI, STU]);
+  }, [P, S, PI]);
   await page.waitForSelector('.item:has-text("PI task")');
   if (!(await page.isDisabled(`.item:has-text("PI task") [data-check]`))) throw new Error('PI item checkbox should be read-only');
   if (await page.locator('.item:has-text("PI task") [data-edit]').count()) throw new Error('no edit on others’ items');
@@ -170,9 +209,11 @@ try {
 
   await page.goto(BASE + '?as=b#/settings');
   await page.waitForSelector('.tbl.colours');
-  if (await page.locator(`[data-colour="${PI}"]`).count()) throw new Error('member must not change PI colour');
+  if (await page.locator(`[data-colour="${P}"]`).count()) throw new Error('member must not change PI colour');
   if (await page.locator('form.grant').count()) throw new Error('member must not grant access');
-  await page.click(`[data-colour="${STU}"]`);
+  if (await page.locator('#add-person').count()) throw new Error('member must not add people');
+  if (await page.locator('[data-hide]').count()) throw new Error('member must not hide people');
+  await page.click(`[data-colour="${S}"]`);
   await page.click('.palette .sw >> nth=5');
   await page.click('[data-a=save]');
   await page.waitForSelector('text=Colour saved');

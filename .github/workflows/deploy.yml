@@ -42,6 +42,11 @@ jobs:
           psql -h localhost -U postgres -v ON_ERROR_STOP=1 -q \
             -f tests/mock_supabase_auth.sql -f /tmp/portal_schema.sql \
             -f supabase/todo_schema.sql -f supabase/todo_schema.sql -f tests/test_todo_rls.sql
+          # Upgrade from the first version of the schema, with data
+          psql -h localhost -U postgres -q -c 'create database upgrade_test'
+          psql -h localhost -U postgres -d upgrade_test -v ON_ERROR_STOP=1 -q \
+            -f tests/mock_supabase_auth.sql -f /tmp/portal_schema.sql \
+            -f tests/fixtures/todo_schema_v1.sql -f tests/test_todo_migration.sql
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

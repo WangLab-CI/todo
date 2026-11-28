@@ -91,3 +91,14 @@ form.grant select { width: auto; flex: 1; padding: 2px 6px; }
 }
 
 .access-notice { margin-top: 14px; font-size: .78em; }
+
+/* people & access */
+.grid-add { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; align-items: end; }
+.grid-add .chk, .grid-add .row.end { grid-column: 1 / -1; }
+.chk { font-weight: 400; gap: 8px; }
+.chk input { width: auto; }
+.tbl-wrap { overflow-x: auto; }
+.nowrap { white-space: nowrap; }
+.hidden-people { margin-top: 10px; }
+tr.muted td { opacity: .75; }
+@media (max-width: 800px) { .grid-add { grid-template-columns: 1fr; } }
