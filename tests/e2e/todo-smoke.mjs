@@ -55,6 +55,9 @@ try {
   const [c1, c2] = await db(page, 'DB.todo_members.map((r) => r.color)');
   if (c1 === c2) throw new Error('default colours should differ');
   ok('board shows one coloured column per member; default colours saved and distinct');
+  const logged = await db(page, 'DB.access_log.map((r) => r.site + ":" + r.event).join()');
+  if (logged !== 'todo:visit') throw new Error(`expected one to-do visit in the access log, got "${logged}"`);
+  ok('visit recorded in the access log');
 
   await page.fill(`form[data-add="${STU}"] [name=title]`, 'Run qPCR on batch 3');
   await page.press(`form[data-add="${STU}"] [name=title]`, 'Enter');
@@ -174,6 +177,21 @@ try {
   await page.click('[data-a=save]');
   await page.waitForSelector('text=Colour saved');
   ok('member changes only their own colour; cannot grant access');
+  await page.close();
+
+  // ---------------- signed-out visitor: notice, then sign-in is logged ----------------
+  page = await newPage();
+  await page.goto(BASE + '#error=access_denied&error_code=otp_expired');
+  await page.waitForSelector('.access-notice:has-text("sign-ins and visits are logged")');
+  await page.fill('#magic [name=email]', 'pi@lab.org');
+  await page.click('#magic button');
+  await page.fill('#otp [name=token]', '123456');
+  await page.click('#otp button.primary');
+  await page.waitForSelector('.mcol');
+  if ((await db(page, 'DB.access_log.map((r) => r.event).join()')) !== 'sign_in') throw new Error('sign-in not logged');
+  await page.click('#btn-signout');
+  await page.waitForFunction(() => window.__MOCK_DB__.access_log.some((r) => r.event === 'sign_out'));
+  ok('sign-in page shows the logging notice; sign-in and sign-out logged');
   await page.close();
 
   // ---------------- phone width ----------------

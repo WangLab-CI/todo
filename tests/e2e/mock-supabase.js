@@ -15,7 +15,7 @@ const DB = window.__MOCK_DB__ = {
     { id: '00000000-0000-0000-0000-00000000000c', email: 'new@x.org', full_name: 'Newcomer', role: 'pending', created_at: now() },
   ],
   allowlist: [{ email: 'pi@lab.org', role: 'admin', created_at: now() }, { email: 'stu@lab.org', role: 'member', created_at: now() }],
-  todo_items: [], todo_members: [], todo_editors: [],
+  todo_items: [], todo_members: [], todo_editors: [], access_log: [],
   papers: [], paper_notes: [], paper_links: [], products: [], product_projects: [], product_events: [], projects: [], project_versions: [], project_papers: [], project_updates: [],
 };
 const P1 = uuid(), P2 = uuid(), PR1 = uuid();
@@ -40,6 +40,7 @@ const DEFAULTS = {
   product_events: () => ({ id: uuid(), payload: {}, created_by: ME, created_at: now() }),
   todo_items: () => ({ id: uuid(), details: '', due_date: null, done: false, done_at: null, done_by: null, created_by: ME, created_at: now(), updated_at: now() }),
   todo_members: () => ({ updated_by: ME, updated_at: now() }),
+  access_log: () => ({ user_id: ME, ip: '203.0.113.5', created_at: now() }),
   todo_editors: () => ({ granted_by: ME, created_at: now() }),
   paper_links: () => ({ created_by: ME, created_at: now(), score: null, shared: null, note: null }),
 };

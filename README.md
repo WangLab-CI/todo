@@ -30,6 +30,8 @@ To-do lists for each lab member, recorded during group meetings and ticked off a
 
 Who can see the site at all, and who is an admin, is managed on the paper portal's **Admin** page (the shared allowlist).
 
+Sign-ins, visits (first page load per browser tab) and sign-outs are recorded in the paper portal's admin-only **Access log**, together with the portal's own (site = `todo`). The sign-in page tells members this. The table is defined in the portal's `supabase/schema.sql`; until that has been re-run, nothing is logged and the site works as normal.
+
 Other members' ticks appear without reloading when Supabase Realtime is available (the schema adds the tables to the `supabase_realtime` publication). Otherwise the page refreshes every minute and whenever the tab is reopened.
 
 ## One-time setup

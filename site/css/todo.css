@@ -89,3 +89,5 @@ form.grant select { width: auto; flex: 1; padding: 2px 6px; }
   .grid-member, .grid-meet { grid-template-columns: 1fr; }
   .palette { grid-template-columns: repeat(4, 1fr); }
 }
+
+.access-notice { margin-top: 14px; font-size: .78em; }

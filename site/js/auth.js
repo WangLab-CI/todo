@@ -37,6 +37,9 @@ export function authReturnError() {
   return `Sign-in failed: ${desc}`;
 }
 
+export const ACCESS_NOTICE = 'For security, sign-ins and visits are logged (time, IP address, approximate location, browser) ' +
+  'and visible to lab admins. Entries are kept for 12 months.';
+
 export function loginScreen(app, { title = labName, icon = '📚', tagline = '', msg = '' } = {}) {
   document.getElementById('topbar').hidden = true;
   const redirect = location.origin + location.pathname;
@@ -46,6 +49,7 @@ export function loginScreen(app, { title = labName, icon = '📚', tagline = '',
     <div class="login card">
       <h1>${icon} ${esc(title)}</h1>
       <p class="muted">${esc(tagline)}</p>
+      <p class="muted small access-notice">${esc(ACCESS_NOTICE)}</p>
       ${msg ? `<p class="notice error">${esc(msg)}</p>` : ''}
       ${providers.includes('github') ? '<button class="primary wide" data-p="github">Sign in with GitHub</button>' : ''}
       ${providers.includes('google') ? '<button class="primary wide" data-p="google">Sign in with Google</button>' : ''}

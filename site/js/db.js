@@ -30,3 +30,13 @@ export async function fetchAll(table, select, modify = (q) => q) {
   }
   return out;
 }
+
+// Record a sign-in / visit / sign-out in the portal's admin-only access log
+// (public.access_log, defined in the paper portal's schema.sql). The database
+// fills in who, when, IP, country and browser. Never blocks the page.
+export async function logAccess(event, site = 'todo') {
+  try {
+    const { error } = await sb.from('access_log').insert({ event, site });
+    if (error) console.warn('Access log not written:', error.message);
+  } catch (e) { console.warn('Access log not written:', e); }
+}

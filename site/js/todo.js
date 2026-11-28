@@ -3,13 +3,27 @@
 // (wanglab-ci.github.io/paper_database/). Who may write where is enforced by
 // Row Level Security (supabase/todo_schema.sql); the checks in this file only
 // decide which buttons to show.
-import { sb, configured, state, loadProfiles, check, fetchAll } from './db.js';
+import { sb, configured, state, loadProfiles, check, fetchAll, logAccess } from './db.js';
 import { esc, fail, toast, debounce } from './util.js';
 import { modal, confirmDialog } from './ui.js';
 import { labName, loginScreen, pendingScreen } from './auth.js';
 import { PALETTE, isHex, textOn, deltaE, SIMILAR, assignDefaults, clashes } from './colors.js';
 
 const app = document.getElementById('app');
+
+// Access log (admins read it on the paper portal): one entry per sign-in,
+// per browser-tab visit and per sign-out.
+const returnedFromAuth = /access_token=|[?&]code=/.test(window.__AUTH_RETURN || '');
+let loginShown = false;
+function logEntry() {
+  let seen = null;
+  try { seen = sessionStorage.getItem('todo-access-logged'); } catch { /* storage blocked */ }
+  const event = loginShown || returnedFromAuth ? 'sign_in' : seen ? null : 'visit';
+  loginShown = false;
+  if (!event) return;
+  try { sessionStorage.setItem('todo-access-logged', '1'); } catch { /* storage blocked */ }
+  logAccess(event);
+}
 const title = `${labName.replace(/ ?(paper )?portal$/i, '') || 'Lab'} To-do`;
 document.title = title;
 document.getElementById('lab-name').textContent = title;
@@ -601,6 +615,7 @@ async function onSession(session) {
   if (!session) {
     state.user = state.profile = null;
     T.loaded = false;
+    loginShown = true;
     return loginScreen(app, { title, icon: '✅', tagline: 'Group to-do lists from our meetings. Members only.' });
   }
   if (state.user?.id === session.user.id && state.profile) return;
@@ -609,6 +624,7 @@ async function onSession(session) {
   if (error) return fail(error, 'Profile');
   if (!data) return loginScreen(app, { title, icon: '✅', msg: 'Your profile was not created. Has supabase/schema.sql been run?' });
   state.profile = data;
+  logEntry();
   if (data.role === 'pending') return pendingScreen(app);
   await loadProfiles();
   document.getElementById('topbar').hidden = false;
@@ -621,7 +637,12 @@ if (!configured) {
   app.innerHTML = `<div class="login card"><h2>Not configured</h2>
     <p>Set <code>SUPABASE_URL</code> and <code>SUPABASE_ANON_KEY</code> in <code>site/js/config.js</code> (same values as the paper portal). See README.</p></div>`;
 } else {
-  document.getElementById('btn-signout').onclick = async () => { await sb.auth.signOut(); toast('Signed out'); };
+  document.getElementById('btn-signout').onclick = async () => {
+    await logAccess('sign_out');
+    try { sessionStorage.removeItem('todo-access-logged'); } catch { /* storage blocked */ }
+    await sb.auth.signOut();
+    toast('Signed out');
+  };
   sb.auth.onAuthStateChange((_evt, session) => { setTimeout(() => onSession(session), 0); });
   window.addEventListener('hashchange', route);
 }
