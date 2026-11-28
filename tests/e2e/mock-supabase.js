@@ -188,7 +188,7 @@ export function createClient() {
   const session = { user: { id: ME, email: DB.profiles.find((x) => x.id === ME).email } };
   let listener = null;
   // Simulate a signed-out visitor returning from an expired email link.
-  const signedOut = /error_code=/.test(location.hash);
+  const signedOut = /error_code=/.test(location.hash) || /token_hash=/.test(location.search);
   return {
     from: (t) => new Q(t),
     functions: { invoke: async () => ({ data: null, error: new Error('Function not deployed') }) },
@@ -197,8 +197,8 @@ export function createClient() {
       signOut: async () => ({ error: null }),
       signInWithOAuth: async () => ({ error: null }),
       signInWithOtp: async () => ({ error: null }),
-      verifyOtp: async ({ token }) => {
-        if (token !== '123456') return { data: null, error: { message: 'Token has expired or is invalid' } };
+      verifyOtp: async ({ token, token_hash }) => {
+        if (token_hash ? token_hash !== 'good-hash' : token !== '123456') return { data: null, error: { message: 'Token has expired or is invalid' } };
         setTimeout(() => listener?.('SIGNED_IN', session), 0);
         return { data: { session }, error: null };
       },

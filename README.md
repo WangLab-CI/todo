@@ -38,7 +38,8 @@ Other members' ticks appear without reloading when Supabase Realtime is availabl
 
 1. **Database.** Supabase → **SQL Editor**: paste the whole of [`supabase/todo_schema.sql`](supabase/todo_schema.sql) and run it. It needs the paper portal's `supabase/schema.sql` to have been run first, and it is safe to re-run.
 2. **Sign-in redirect.** Supabase → **Authentication → URL Configuration → Redirect URLs**: add `https://wanglab-ci.github.io/todo/`. Without it, signing in from this site returns you to the portal instead.
-3. **GitHub Pages.** This repository → **Settings → Pages → Source: GitHub Actions**. Every push to `main` runs the tests and deploys `site/`.
+3. **Email template.** If members sign in by email from an institutional mailbox, set up the email template described in the paper portal's README (Configure sign-in → Email template). Otherwise mail scanners use up the sign-in links. With it, a link opens a **Finish signing in** button here.
+4. **GitHub Pages.** This repository → **Settings → Pages → Source: GitHub Actions**. Every push to `main` runs the tests and deploys `site/`.
 
 `site/js/config.js` holds the Supabase project URL and publishable key, the same values as the portal's. The publishable key is public by design; every request is checked by Row Level Security.
 

@@ -194,6 +194,17 @@ try {
   ok('sign-in page shows the logging notice; sign-in and sign-out logged');
   await page.close();
 
+  // ---------------- email link needs a click ----------------
+  page = await newPage();
+  await page.goto(BASE + '?token_hash=good-hash&type=email');
+  await page.waitForSelector('#finish');
+  if (await db(page, 'DB.access_log.length')) throw new Error('opening the link must not sign in');
+  await page.click('#finish');
+  await page.waitForSelector('.mcol');
+  if (new URL(page.url()).search) throw new Error('token_hash should be removed from the address');
+  ok('email link: signs in only after "Finish signing in" is clicked');
+  await page.close();
+
   // ---------------- phone width ----------------
   page = await newPage({ viewport: { width: 390, height: 800 } });
   await page.goto(BASE + '#/');

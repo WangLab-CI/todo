@@ -628,7 +628,7 @@ async function onSession(session) {
   if (data.role === 'pending') return pendingScreen(app);
   await loadProfiles();
   document.getElementById('topbar').hidden = false;
-  if (/access_token|code=/.test(location.href)) history.replaceState(null, '', location.pathname + '#/');
+  if (/access_token|code=|token_hash=/.test(location.href)) history.replaceState(null, '', location.pathname + '#/');
   subscribeLive();
   route();
 }

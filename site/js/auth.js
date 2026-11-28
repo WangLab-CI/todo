@@ -27,8 +27,8 @@ export function authReturnError() {
   window.__AUTH_RETURN = '';
   history.replaceState(null, '', location.pathname);
   if (code === 'otp_expired')
-    return 'That sign-in link had already been used or expired. Institutional mail scanners often open links before you do — ' +
-      'request a new email and type the 6-digit code instead of clicking the link.';
+    return 'That sign-in link had already been used or expired. Institutional mail scanners often open links before you do. ' +
+      'Request a new email below; if it shows a 6-digit code, type the code instead of clicking the link.';
   let desc = (p.get('error_description') || code).replace(/\+/g, ' ');
   try { desc = decodeURIComponent(desc); } catch { /* keep as is */ }
   if (/exchange external code/i.test(desc))
@@ -40,7 +40,34 @@ export function authReturnError() {
 export const ACCESS_NOTICE = 'For security, sign-ins and visits are logged (time, IP address, approximate location, browser) ' +
   'and visible to lab admins. Entries are kept for 12 months.';
 
+// Email links carry ?token_hash=… (see the paper portal's README → email
+// template). Opening the link only shows a button; the one-time token is spent
+// when the person clicks it, which mail scanners that open links never do.
+const LINK_TYPES = ['email', 'magiclink', 'signup', 'invite', 'recovery', 'email_change'];
+function confirmLinkScreen(app, opts, tokenHash, type) {
+  document.getElementById('topbar').hidden = true;
+  app.className = 'view-login';
+  app.innerHTML = `
+    <div class="login card">
+      <h1>${opts.icon || '📚'} ${esc(opts.title || labName)}</h1>
+      <p>Click the button to finish signing in.</p>
+      <button class="primary wide" id="finish">Finish signing in</button>
+      <p class="muted small">This step stops institutional email scanners, which open links to check them, from using up your sign-in link.</p>
+      <p class="muted small access-notice">${esc(ACCESS_NOTICE)}</p>
+    </div>`;
+  app.querySelector('#finish').onclick = async (e) => {
+    e.target.disabled = true;
+    const { error } = await sb.auth.verifyOtp({ token_hash: tokenHash, type: LINK_TYPES.includes(type) ? type : 'email' });
+    history.replaceState(null, '', location.pathname + '#/');
+    if (error) loginScreen(app, { ...opts, msg: /expired|invalid|not found/i.test(error.message)
+      ? 'That sign-in link has expired or was already used. Request a new email below.'
+      : `Sign-in failed: ${error.message}` });
+  };
+}
+
 export function loginScreen(app, { title = labName, icon = '📚', tagline = '', msg = '' } = {}) {
+  const link = new URLSearchParams(location.search);
+  if (link.get('token_hash') && !msg) return confirmLinkScreen(app, { title, icon, tagline }, link.get('token_hash'), link.get('type'));
   document.getElementById('topbar').hidden = true;
   const redirect = location.origin + location.pathname;
   msg = msg || authReturnError();
