@@ -1,0 +1,60 @@
+name: Test & deploy to-do site
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests
+        run: npm test
+      - name: Schema + row-level-security tests
+        env:
+          PGPASSWORD: postgres
+        run: |
+          # The to-do tables build on the paper portal's schema (allowlist, profiles, roles).
+          curl -fsSL https://raw.githubusercontent.com/WangLab-CI/paper_database/main/supabase/schema.sql -o /tmp/portal_schema.sql
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -q \
+            -f tests/mock_supabase_auth.sql -f /tmp/portal_schema.sql \
+            -f supabase/todo_schema.sql -f supabase/todo_schema.sql -f tests/test_todo_rls.sql
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

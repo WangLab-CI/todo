@@ -1,0 +1,11 @@
+{
+  "name": "lab-todo",
+  "private": true,
+  "type": "module",
+  "description": "Lab to-do lists for group meetings (static site + the paper portal's Supabase project)",
+  "scripts": {
+    "test": "node --test tests/todo-colors.test.mjs",
+    "test:e2e": "node tests/e2e/todo-smoke.mjs",
+    "serve": "python3 -m http.server 8001 -d site"
+  }
+}

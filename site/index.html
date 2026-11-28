@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lab To-do</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✅</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/todo.css">
+  <script>
+    // Capture sign-in errors returned in the URL before the auth client clears them.
+    window.__AUTH_RETURN = (location.hash.replace(/^#/, '') + '&' + location.search.replace(/^\?/, ''));
+  </script>
+  <script src="js/config.js"></script>
+</head>
+<body>
+  <header id="topbar" hidden>
+    <a class="brand" href="#/"><span>✅</span> <span id="lab-name">Lab To-do</span></a>
+    <nav id="nav">
+      <a href="#/" data-nav="board">Board</a>
+      <a href="#/meetings" data-nav="meetings">Meetings</a>
+      <a href="#/settings" data-nav="settings">Colours &amp; access</a>
+      <a href="/paper_database/" title="The lab paper portal (same sign-in)">Paper portal ↗</a>
+    </nav>
+    <div class="user">
+      <span id="user-name"></span>
+      <button class="ghost small" id="btn-signout">Sign out</button>
+    </div>
+  </header>
+  <main id="app"><div class="loading">Loading…</div></main>
+  <div id="toasts"></div>
+  <script type="module" src="js/todo.js"></script>
+</body>
+</html>
