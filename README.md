@@ -59,6 +59,7 @@ supabase/todo_schema.sql   tables, triggers, RLS (idempotent; run after the port
 tests/                     colour unit tests, RLS tests, browser smoke test
 ```
 
+- On deploy, `scripts/version-assets.mjs` adds `?v=<commit>` to every local script, stylesheet and module import, so browsers load the new files after an update.
 - Run locally: `npm run serve`, open `http://localhost:8001`, and add that address to Supabase's Redirect URLs.
 - `npm test` runs the colour unit tests.
 - RLS tests against Postgres 15+: `psql -f tests/mock_supabase_auth.sql -f <portal>/supabase/schema.sql -f supabase/todo_schema.sql -f tests/test_todo_rls.sql`. CI runs this on every push, fetching the portal's schema from its `main` branch.
