@@ -133,7 +133,52 @@ do $$ begin
   exception when insufficient_privilege then null; end;
 end $$;
 
--- ---- admin hides and removes people
+-- ---- private lists: only the person, admins and their editors can see them
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000b","role":"authenticated"}',false);
+do $$ begin
+  begin update todo_people set private = true where email = 'stu@lab.org'; assert false, 'member cannot make own list private';
+  exception when insufficient_privilege then null; end;
+end $$;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000a","role":"authenticated"}',false);
+update todo_people set private = true where email = 'pd@lab.org';
+insert into todo_editors(page_person, editor) select id, '00000000-0000-0000-0000-00000000000e' from todo_people where email = 'pd@lab.org';
+do $$ begin
+  assert (select private from todo_people where email = 'pd@lab.org'), 'admin makes a list private';
+  assert exists (select 1 from todo_items where title = 'Draft figure 2'), 'admin still sees private items';
+end $$;
+-- another member: cannot see the person, their items, or who may edit the list
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000b","role":"authenticated"}',false);
+do $$ begin
+  assert not exists (select 1 from todo_people where email = 'pd@lab.org'), 'private person hidden from other members';
+  assert not exists (select 1 from todo_items where title = 'Draft figure 2'), 'private items hidden from other members';
+  assert (select count(*) from todo_editors) = 0, 'editors of a private list hidden';
+  assert exists (select 1 from todo_items where title = 'Run qPCR on batch 3'), 'own items still visible';
+  assert (select count(*) from todo_people) = 4, 'other lists still visible';
+end $$;
+update todo_items set done = true where title = 'Draft figure 2';   -- cannot touch what it cannot see
+-- the person themselves still sees and edits their own list
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000d","role":"authenticated"}',false);
+update todo_items set done = true where title = 'Draft figure 2';
+do $$ begin
+  assert exists (select 1 from todo_people where email = 'pd@lab.org' and private), 'person sees own private list';
+  assert (select done from todo_items where title = 'Draft figure 2'), 'person edits own private list';
+  assert (select done_by from todo_items where title = 'Draft figure 2') = '00000000-0000-0000-0000-00000000000d', 'ticked by the owner, not the other member';
+end $$;
+-- a member given edit access sees it
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000e","role":"authenticated"}',false);
+do $$ begin
+  assert exists (select 1 from todo_items where title = 'Draft figure 2'), 'editor sees the private list';
+end $$;
+-- making it public again restores visibility
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000a","role":"authenticated"}',false);
+update todo_people set private = false where email = 'pd@lab.org';
+delete from todo_editors;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000b","role":"authenticated"}',false);
+do $$ begin
+  assert exists (select 1 from todo_items where title = 'Draft figure 2'), 'visible again once not private';
+end $$;
+
+-- ---- admin archives and removes people
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000a","role":"authenticated"}',false);
 update todo_people set active = false where email = 'visitor@lab.org';
 insert into todo_items(person_id, title) select id, 'temp' from todo_people where email = 'visitor@lab.org';

@@ -158,14 +158,14 @@ try {
   ok('admin adds a person before they join (and to the allowlist) and records their to-dos');
   await shot(page, 'board-new-person');
   await page.goto(BASE + '#/settings');
-  await page.click(`[data-hide="${J}"]`);
-  await page.waitForSelector('details.hidden-people summary:has-text("Hidden (1)")');
+  await page.click(`[data-archive="${J}"]`);
+  await page.waitForSelector('details.hidden-people summary:has-text("Archived (1)")');
   await page.goto(BASE + '#/');
   await page.waitForSelector('.mcol');
-  if (await page.locator(col(J)).count()) throw new Error('hidden person should not have a column');
+  if (await page.locator(col(J)).count()) throw new Error('archived person should not have a column');
   await page.goto(BASE + '#/settings');
   await page.click('details.hidden-people summary');
-  await page.click(`[data-show="${J}"]`);
+  await page.click(`[data-restore="${J}"]`);
   await page.waitForFunction(() => !document.querySelector('details.hidden-people'));
   await page.click(`[data-edit-person="${J}"]`);
   await page.fill('#person [name=name]', 'Jane N.');
@@ -175,7 +175,23 @@ try {
   await page.click('.modal [data-a=yes]');
   await page.waitForFunction(() => !document.body.innerText.includes('Jane N.'));
   if (await db(page, `DB.todo_items.some((i) => i.title === 'Complete safety training')`)) throw new Error('removing a person should remove their items');
-  ok('admin hides, shows, renames and removes a person');
+  ok('admin archives, restores, renames and removes a person');
+
+  // private list: shown to the admin in a separate section
+  await page.goto(BASE + '#/settings');
+  await page.click(`[data-private="${S}"]`);
+  await page.click('.modal [data-a=yes]');
+  await page.waitForSelector('text=List is now private');
+  if (!(await db(page, `DB.todo_people.find((p) => p.id === '${S}').private`))) throw new Error('private not saved');
+  await page.goto(BASE + '#/');
+  await page.waitForSelector(`.private-section ${col(S)}`);
+  if ((await page.locator(`.page-head ~ .cols ${col(S)}`).count())) throw new Error('private list must not be in the main board');
+  await page.waitForSelector(`${col(S)} .lock`);
+  ok('admin makes a list private; it moves to a separate "Private lists" section');
+  await shot(page, 'board-private');
+  await page.goto(BASE + '#/settings');
+  await page.click(`[data-public="${S}"]`);
+  await page.waitForSelector('text=List is visible to all members');
   await page.close();
 
   // ---------------- student (member) ----------------
@@ -205,6 +221,18 @@ try {
   await page.waitForSelector('text=Only the person who added it, or an admin, can delete it.');
   await page.click('[data-a=cancel]');
   ok('member: own list editable, others read-only; cannot delete items the PI added');
+  await page.evaluate(([piPerson, stuPerson]) => {
+    for (const p of window.__MOCK_DB__.todo_people) if (p.id === piPerson || p.id === stuPerson) p.private = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, [P, S]);
+  await page.waitForFunction((sel) => !document.querySelector(sel), col(P));
+  if (await page.locator('.item:has-text("PI task")').count()) throw new Error('private list items must be hidden from other members');
+  await page.waitForSelector(`${col(S)} .lock`);
+  if (await page.locator('.private-section').count()) throw new Error('members do not get the admin private section');
+  await page.waitForSelector(`form[data-add="${S}"]`);
+  ok('member: another person’s private list is invisible; own private list visible with a lock and still editable');
+  await page.evaluate(() => { for (const p of window.__MOCK_DB__.todo_people) p.private = false; document.dispatchEvent(new Event('visibilitychange')); });
+  await page.waitForSelector(col(P));
   await shot(page, 'member-view');
 
   await page.goto(BASE + '?as=b#/settings');
@@ -212,7 +240,8 @@ try {
   if (await page.locator(`[data-colour="${P}"]`).count()) throw new Error('member must not change PI colour');
   if (await page.locator('form.grant').count()) throw new Error('member must not grant access');
   if (await page.locator('#add-person').count()) throw new Error('member must not add people');
-  if (await page.locator('[data-hide]').count()) throw new Error('member must not hide people');
+  if (await page.locator('[data-archive]').count()) throw new Error('member must not archive people');
+  if (await page.locator('[data-private]').count()) throw new Error('member must not make lists private');
   await page.click(`[data-colour="${S}"]`);
   await page.click('.palette .sw >> nth=5');
   await page.click('[data-a=save]');

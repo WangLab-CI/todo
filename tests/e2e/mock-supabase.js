@@ -69,7 +69,18 @@ function tagCounts() {
   return [...m.values()];
 }
 
-const table = (t) => (t === 'tag_counts' ? tagCounts() : DB[t]);
+// mimic todo_can_view(): private lists are visible only to the person, admins and their editors
+const meAdmin = () => DB.profiles.find((x) => x.id === ME)?.role === 'admin';
+const canView = (pid) => {
+  const tp = DB.todo_people.find((x) => x.id === pid);
+  return !!tp && (!tp.private || tp.user_id === ME || DB.todo_editors.some((e) => e.page_person === pid && e.editor === ME));
+};
+const table = (t) => {
+  if (t === 'tag_counts') return tagCounts();
+  if (!meAdmin() && t === 'todo_people') return DB.todo_people.filter((x) => canView(x.id));
+  if (!meAdmin() && t === 'todo_items') return DB.todo_items.filter((x) => canView(x.person_id));
+  return DB[t];
+};
 const singular = (t) => t.replace(/s$/, '');
 
 function splitTop(s) {

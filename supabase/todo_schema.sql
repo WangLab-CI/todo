@@ -11,9 +11,11 @@
 -- list becomes theirs automatically. Members who sign in are added for you.
 --
 -- Access rules, enforced by Row Level Security:
---   * every lab member can READ every list;
+--   * every lab member can READ every list, except PRIVATE lists: those are
+--     visible only to the person, admins, and members given edit access to it;
 --   * a member can WRITE (add, edit, tick off) items on their OWN list;
---   * an admin can write on EVERY list, add / hide / remove people, and grant a
+--   * an admin can write on EVERY list, add / archive / remove people, make a
+--     list private, and grant a
 --     member write access to another person's list (todo_editors);
 --   * an item can be deleted by an admin or by the person who created it;
 --   * a member can change their own colour and display name; an admin anyone's.
@@ -28,10 +30,13 @@ create table if not exists public.todo_people (
   name        text,                                  -- display name (falls back to profile name / email)
   color       text check (color is null or color ~ '^#[0-9a-f]{6}$'),
   user_id     uuid unique references public.profiles(id) on delete set null,  -- set once they sign in
-  active      boolean not null default true,         -- false = hidden from the board (e.g. alumni)
+  active      boolean not null default true,         -- false = archived: off the board for everyone (e.g. alumni)
+  private     boolean not null default false,        -- true = only the person, admins and their editors can see it
   created_by  uuid references public.profiles(id) on delete set null default auth.uid(),
   created_at  timestamptz not null default now()
 );
+
+alter table public.todo_people add column if not exists private boolean not null default false;
 
 -- Normalise, link to an existing account, and stop members changing anything but colour / name.
 create or replace function public.todo_person_stamp() returns trigger
@@ -45,8 +50,8 @@ begin
   end if;
   if tg_op = 'UPDATE' and auth.uid() is not null and pg_trigger_depth() = 1 and not public.is_admin()
      and (new.email is distinct from old.email or new.user_id is distinct from old.user_id
-          or new.active is distinct from old.active) then
-    raise exception 'Only admins can change email, linked account or visibility' using errcode = '42501';
+          or new.active is distinct from old.active or new.private is distinct from old.private) then
+    raise exception 'Only admins can change email, linked account, archiving or privacy' using errcode = '42501';
   end if;
   if tg_op = 'INSERT' then new.created_at := now(); end if;
   return new;
@@ -170,6 +175,20 @@ language sql stable security definer set search_path = public as $$
                                 where e.page_person = person and e.editor = auth.uid()))));
 $$;
 
+-- Can the current user see this person's list? Private lists: only the person,
+-- admins, and members given edit access to that list.
+create or replace function public.todo_can_view(person uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_admin()
+      or (public.is_member() and exists (
+            select 1 from public.todo_people tp
+             where tp.id = person
+               and (not tp.private
+                    or tp.user_id = auth.uid()
+                    or exists (select 1 from public.todo_editors e
+                                where e.page_person = person and e.editor = auth.uid()))));
+$$;
+
 -- Server-side bookkeeping: creator, completion stamp, updated_at.
 create or replace function public.todo_item_stamp() returns trigger
 language plpgsql security definer set search_path = public as $$
@@ -204,7 +223,7 @@ alter table public.todo_items   enable row level security;
 
 -- roster
 create policy todo_people_read on public.todo_people for select to authenticated
-  using (public.is_member());
+  using (public.todo_can_view(id));
 create policy todo_people_admin_insert on public.todo_people for insert to authenticated
   with check (public.is_admin());
 create policy todo_people_update on public.todo_people for update to authenticated
@@ -215,7 +234,7 @@ create policy todo_people_admin_delete on public.todo_people for delete to authe
 
 -- delegated write access: everyone can see who may edit what; only admins change it
 create policy todo_editors_read on public.todo_editors for select to authenticated
-  using (public.is_member());
+  using (public.todo_can_view(page_person));
 create policy todo_editors_admin_insert on public.todo_editors for insert to authenticated
   with check (public.is_admin());
 create policy todo_editors_admin_update on public.todo_editors for update to authenticated
@@ -225,7 +244,7 @@ create policy todo_editors_admin_delete on public.todo_editors for delete to aut
 
 -- items
 create policy todo_items_read on public.todo_items for select to authenticated
-  using (public.is_member());
+  using (public.todo_can_view(person_id));
 create policy todo_items_insert on public.todo_items for insert to authenticated
   with check (public.todo_can_edit(person_id));
 create policy todo_items_update on public.todo_items for update to authenticated
