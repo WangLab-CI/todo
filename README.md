@@ -62,7 +62,7 @@ Two lists at the top of the board belong to no one in particular:
 | Abandon an item | whoever added it, or an admin (it stays on the list, marked abandoned, and can be restored) | — |
 | Delete an item | admins only (abandon keeps a record) | whoever added it, or an admin |
 
-The full names of who added, ticked or abandoned each item, and when, are shown on both lists. The rules are enforced in the database (`todo_item_rules()` trigger and the delete policy), not only in the page. Admins can rename either list, change its colour, archive it or make it private.
+Each shared list shows a message at the top (defaults in `DEFAULT_MESSAGES` in `site/js/todo.js`); admins can change it under People & access → Edit (stored in `todo_people.description`). The rules above appear in the ⓘ next to the list name and on the list's own page. The full names of who added, ticked or abandoned each item, and when, are shown on both lists. The rules are enforced in the database (`todo_item_rules()` trigger and the delete policy), not only in the page. Admins can rename either list, change its colour, archive it or make it private.
 
 ## Private lists
 

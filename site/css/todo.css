@@ -115,3 +115,8 @@ tr.muted td { opacity: .75; }
 .item.abandoned .ttl { text-decoration: line-through; color: var(--muted); font-style: italic; }
 .abandoned-tag { color: var(--muted); font-style: italic; }
 .item .icon[data-abandon], .item .icon[data-unabandon] { font-size: .78em; padding: 0 4px; }
+
+/* shared-list messages */
+.mcol .rule { flex-basis: 100%; color: var(--fg); font-style: italic; line-height: 1.4; }
+.mcol .info { cursor: help; color: var(--muted); font-size: .9em; }
+.list-message { margin: 6px 0; font-style: italic; font-size: 1.05em; }

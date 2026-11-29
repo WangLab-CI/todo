@@ -56,6 +56,18 @@ const person = (pid) => T.byId.get(pid);
 const profileOf = (p) => (p?.user_id ? state.profiles.get(p.user_id) : null);
 const myPid = () => T.people.find((p) => p.user_id === me())?.id;
 const SHARED_NAMES = { pi: 'PI list', lab: 'Lab list' };
+// Message shown at the top of a shared list. Admins can change it (Edit on People & access);
+// these are used until they do.
+const DEFAULT_MESSAGES = {
+  pi: 'Let me know what you need from me, by which time, and I will get it done. -Guiping',
+  lab: 'Spotted something the lab needs? Add it here. Got five minutes? Tick one off. '
+    + 'Every small job you take on makes the lab a better place to do great science. Thank you for looking after each other! 🧪',
+};
+const listMessage = (p) => (p.description && p.description.trim()) || DEFAULT_MESSAGES[p.kind] || '';
+const LIST_RULES = {
+  pi: 'Everyone can add · only people an admin designated can tick · whoever added an item can abandon it',
+  lab: 'Everyone can add and tick; names are recorded',
+};
 const personName = (pid) => {
   const p = person(pid);
   if (!p) return 'removed person';
@@ -129,7 +141,7 @@ const DAY = 86400e3;
 async function loadData() {
   const [items, ppl, eds, allow] = await Promise.all([
     fetchAll('todo_items', '*', (q) => q.order('created_at')),
-    sb.from('todo_people').select('id,kind,email,name,color,user_id,active,private,created_at').then(check),
+    sb.from('todo_people').select('*').then(check),
     sb.from('todo_editors').select('page_person,editor').then(check),
     isAdmin() ? sb.from('allowlist').select('email,role').then(check) : Promise.resolve([]),
   ]);
@@ -309,8 +321,7 @@ function boardView(root, { params }) {
     const nAband = done.filter((i) => i.abandoned).length;
     const shownDone = show === 'all' ? done : show === 'recent' ? done.filter((i) => new Date(closedAt(i)).getTime() >= cutoff) : [];
     const ro = !canEdit(p.id);
-    const rule = p.kind === 'pi' ? 'Everyone can add · only people an admin designated can tick · whoever added an item can abandon it'
-      : p.kind === 'lab' ? 'Everyone can add and tick; names are recorded' : '';
+    const rule = LIST_RULES[p.kind] || '';
     return `<section class="mcol${rule ? ' shared' : ''}" style="${mc(p.id)}">
       <header>
         <a class="mname" href="#/m/${p.id}">${esc(personName(p.id))}</a>
@@ -319,7 +330,8 @@ function boardView(root, { params }) {
         ${lockBadge(p.id)}
         <span class="count">${open.length} open${done.length - nAband ? ` · ${done.length - nAband} done` : ''}${nAband ? ` · ${nAband} abandoned` : ''}</span>
         ${ro ? '<span class="ro" title="You can read but not edit this list">read only</span>' : ''}
-        ${rule ? `<div class="rule small muted">${rule}</div>` : ''}
+        ${rule ? `<span class="info" title="${esc(rule)}" aria-label="${esc(rule)}">ⓘ</span>
+          <div class="rule small">${esc(listMessage(p))}</div>` : ''}
       </header>
       ${addFormHtml(p.id)}
       <ul class="items">${open.map((i) => itemHtml(i)).join('') || '<li class="empty muted small">Nothing open.</li>'}</ul>
@@ -379,6 +391,7 @@ function memberView(root, { id, params }) {
     <section class="member-head" style="${mc(id)}">
       <div>
         <h1>${esc(personName(id))}${isMine(id) ? ' <span class="you">you</span>' : ''}</h1>
+        ${isShared(id) ? `<p class="list-message">${esc(listMessage(p))}</p>` : ''}
         <div class="small">${rules}
           ${p.private ? `<b>🔒 Private:</b> only ${esc(viewersText(id))} can see it.` : 'Everyone in the lab can read it.'}${p.active ? '' : ' <b>Archived (not on the board).</b>'}</div>
       </div>
@@ -618,7 +631,9 @@ function personDialog(pid) {
   const m = modal(`Edit ${personName(pid)}`, `
     <form id="person">
       <label>Display name<input name="name" maxlength="100" value="${esc(p.name || '')}" placeholder="${esc(profileOf(p)?.full_name || '')}"></label>
-      ${isShared(pid) ? '' : `<label>Email<input name="email" type="email" value="${esc(p.email || '')}" ${emailEditable ? 'required' : 'disabled'}></label>
+      ${isShared(pid) ? `<label>Message shown on the list<textarea name="description" rows="3" maxlength="500"
+        placeholder="${esc(DEFAULT_MESSAGES[p.kind] || '')}">${esc(p.description || '')}</textarea></label>
+        <p class="muted small">Leave empty to use the default shown in grey.</p>` : `<label>Email<input name="email" type="email" value="${esc(p.email || '')}" ${emailEditable ? 'required' : 'disabled'}></label>
       ${emailEditable ? '' : `<p class="muted small">${joined(p) ? 'Linked to their account, so the email cannot be changed here.' : 'Only admins can change the email.'}</p>`}`}
       <div class="row end"><button type="button" class="ghost" data-a="cancel">Cancel</button><button class="primary">Save</button></div>
     </form>`);
@@ -627,9 +642,13 @@ function personDialog(pid) {
   f.onsubmit = async (e) => {
     e.preventDefault();
     const patch = { name: f.elements.name.value.trim() || null };
+    if (isShared(pid)) patch.description = f.elements.description.value.trim() || null;
     if (emailEditable) patch.email = f.elements.email.value.trim().toLowerCase();
     try { await updatePerson(pid, patch); m.close(); rerender(); }
-    catch (err) { fail(/duplicate|unique/i.test(err.message) ? 'Another person already has that email' : err, 'Not saved'); }
+    catch (err) {
+      fail(/duplicate|unique/i.test(err.message) ? 'Another person already has that email'
+        : /description/i.test(err.message) ? 'To change the message, first re-run supabase/todo_schema.sql in Supabase (adds the message column)' : err, 'Not saved');
+    }
   };
 }
 

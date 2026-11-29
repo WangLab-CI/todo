@@ -45,6 +45,8 @@ create table if not exists public.todo_people (
 );
 
 alter table public.todo_people add column if not exists private boolean not null default false;
+alter table public.todo_people add column if not exists description text   -- message shown on a shared list (admins set it)
+  check (description is null or length(description) <= 500);
 alter table public.todo_people add column if not exists kind text not null default 'person'
   check (kind in ('person','pi','lab'));
 alter table public.todo_people alter column email drop not null;
@@ -68,8 +70,8 @@ begin
   if tg_op = 'UPDATE' and auth.uid() is not null and pg_trigger_depth() = 1 and not public.is_admin()
      and (new.email is distinct from old.email or new.user_id is distinct from old.user_id
           or new.active is distinct from old.active or new.private is distinct from old.private
-          or new.kind is distinct from old.kind) then
-    raise exception 'Only admins can change email, linked account, archiving or privacy' using errcode = '42501';
+          or new.kind is distinct from old.kind or new.description is distinct from old.description) then
+    raise exception 'Only admins can change email, linked account, archiving, privacy or list messages' using errcode = '42501';
   end if;
   if tg_op = 'INSERT' then new.created_at := now(); end if;
   return new;
