@@ -25,6 +25,10 @@ To-do lists for each lab member, recorded during group meetings and ticked off a
 | Add, edit, tick off items on **own** list | ✓ | ✓ |
 | Add, edit, tick off items on **another** member's list | only if an admin granted it | ✓ |
 | Add, rename, archive or remove people; make a list private | | ✓ |
+| Add to the PI list / Lab list | ✓ | ✓ |
+| Tick PI-list items | if designated by an admin | ✓ |
+| Tick Lab-list items | ✓ | ✓ |
+| Abandon a PI-list item | ones they added | all |
 | Delete an item | only items they added | all |
 | Change colour and display name | own | anyone's |
 | Grant / remove edit access to a list | | ✓ |
@@ -46,6 +50,20 @@ Other members' ticks appear without reloading when Supabase Realtime is availabl
 
 Members are given an unused palette colour the first time they, or an admin, open the site. Colours can be changed under **Colours & access**.
 
+## Shared lists
+
+Two lists at the top of the board belong to no one in particular:
+
+| | **PI list** | **Lab list** |
+|---|---|---|
+| Add items | every member | every member |
+| Tick complete | admins and members an admin designates (People & access → Who can edit which list → PI list) | every member |
+| Change an item's text | whoever added it, or an admin | whoever added it, or an admin |
+| Abandon an item | whoever added it, or an admin (it stays on the list, marked abandoned, and can be restored) | — |
+| Delete an item | admins only (abandon keeps a record) | whoever added it, or an admin |
+
+The full names of who added, ticked or abandoned each item, and when, are shown on both lists. The rules are enforced in the database (`todo_item_rules()` trigger and the delete policy), not only in the page. Admins can rename either list, change its colour, archive it or make it private.
+
 ## Private lists
 
 A private list (and its items) can be read only by that person, admins, and members an admin has given edit access to that list. This is enforced in the database (`todo_can_view()` in the read policies), so other members cannot see it on the board, the Meetings page, or by querying the API. The person sees their own list as usual, marked 🔒 private.
@@ -66,7 +84,7 @@ site/
   js/colors.js        palette, contrast, colour-difference checks (pure functions)
   js/todo.js          router and pages
 supabase/todo_schema.sql   tables, triggers, RLS (idempotent; run after the portal's schema.sql; upgrades v1)
-tests/                     colour unit tests, RLS tests, upgrade test (fixtures/todo_schema_v1.sql), browser smoke test
+tests/                     colour unit tests, RLS tests, upgrade tests (fixtures/todo_schema_v1.sql, v2), browser smoke test
 ```
 
 - On deploy, `scripts/version-assets.mjs` adds `?v=<commit>` to every local script, stylesheet and module import, so browsers load the new files after an update.

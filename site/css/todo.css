@@ -107,3 +107,11 @@ tr.muted td { opacity: .75; }
 .private-section { margin-top: 26px; padding: 14px; border: 1px dashed var(--line); border-radius: var(--radius); background: var(--hover); }
 .private-section h2 { margin-top: 0; }
 .ro.lock { color: var(--fg); }
+
+/* shared lists */
+.board-sub { font-size: .95rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 18px 0 0; }
+.mcol.shared > header { flex-wrap: wrap; }
+.mcol .rule { flex-basis: 100%; }
+.item.abandoned .ttl { text-decoration: line-through; color: var(--muted); font-style: italic; }
+.abandoned-tag { color: var(--muted); font-style: italic; }
+.item .icon[data-abandon], .item .icon[data-unabandon] { font-size: .78em; padding: 0 4px; }

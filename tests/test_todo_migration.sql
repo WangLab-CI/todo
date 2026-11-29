@@ -23,6 +23,7 @@ delete from public.allowlist where email = 'pd@lab.org';
 
 do $$ begin
   assert to_regclass('public.todo_members') is null, 'old colour table removed';
+  assert (select count(*) from todo_people where kind in ('pi','lab')) = 2, 'shared lists created';
   assert (select count(*) from todo_items) = 4, 'no items lost';
   assert (select count(*) from todo_items where person_id is null) = 0, 'every item has a person';
   assert (select tp.email from todo_items i join todo_people tp on tp.id = i.person_id where i.title = 'Run qPCR') = 'stu@lab.org', 'item mapped to its owner';
