@@ -33,10 +33,13 @@ function linkPeople() {   // mimic todo_people_sync(): members claim or join the
     if (pr.role === 'pending') continue;
     const tp = DB.todo_people.find((x) => x.email === pr.email);
     if (tp) tp.user_id = tp.user_id || pr.id;
-    else DB.todo_people.push({ id: uuid(), email: pr.email, name: pr.full_name, color: null, user_id: pr.id, active: true, created_by: null, created_at: now() });
+    else DB.todo_people.push({ id: uuid(), kind: 'person', email: pr.email, name: pr.full_name, color: null, user_id: pr.id, active: true, private: false, created_by: null, created_at: now() });
   }
 }
 linkPeople();
+// the two shared lists, as todo_schema.sql seeds them
+for (const [kind, name] of [['pi', 'PI list'], ['lab', 'Lab list']])
+  DB.todo_people.push({ id: uuid(), kind, email: null, name, color: null, user_id: null, active: true, private: false, created_by: null, created_at: now() });
 
 const CONTENT = ['title', 'status', 'summary', 'hypothesis', 'rationale', 'aims', 'open_questions', 'next_steps', 'tags', 'collaborators', 'owner_id'];
 const DEFAULTS = {
@@ -49,8 +52,8 @@ const DEFAULTS = {
   products: () => ({ id: uuid(), aliases: [], tags: [], notes: '', created_by: ME, created_at: now(), updated_at: now() }),
   product_projects: () => ({ created_at: now() }),
   product_events: () => ({ id: uuid(), payload: {}, created_by: ME, created_at: now() }),
-  todo_items: () => ({ id: uuid(), details: '', due_date: null, done: false, done_at: null, done_by: null, created_by: ME, created_at: now(), updated_at: now() }),
-  todo_people: () => ({ id: uuid(), name: null, color: null, user_id: null, active: true, created_by: ME, created_at: now() }),
+  todo_items: () => ({ id: uuid(), details: '', due_date: null, done: false, done_at: null, done_by: null, abandoned: false, abandoned_at: null, abandoned_by: null, created_by: ME, created_at: now(), updated_at: now() }),
+  todo_people: () => ({ id: uuid(), kind: 'person', private: false, name: null, color: null, user_id: null, active: true, created_by: ME, created_at: now() }),
   access_log: () => ({ user_id: ME, ip: '203.0.113.5', created_at: now() }),
   todo_editors: () => ({ granted_by: ME, created_at: now() }),
   paper_links: () => ({ created_by: ME, created_at: now(), score: null, shared: null, note: null }),
@@ -69,7 +72,18 @@ function tagCounts() {
   return [...m.values()];
 }
 
-const table = (t) => (t === 'tag_counts' ? tagCounts() : DB[t]);
+// mimic todo_can_view(): private lists are visible only to the person, admins and their editors
+const meAdmin = () => DB.profiles.find((x) => x.id === ME)?.role === 'admin';
+const canView = (pid) => {
+  const tp = DB.todo_people.find((x) => x.id === pid);
+  return !!tp && (!tp.private || tp.user_id === ME || DB.todo_editors.some((e) => e.page_person === pid && e.editor === ME));
+};
+const table = (t) => {
+  if (t === 'tag_counts') return tagCounts();
+  if (!meAdmin() && t === 'todo_people') return DB.todo_people.filter((x) => canView(x.id));
+  if (!meAdmin() && t === 'todo_items') return DB.todo_items.filter((x) => canView(x.person_id));
+  return DB[t];
+};
 const singular = (t) => t.replace(/s$/, '');
 
 function splitTop(s) {
@@ -152,8 +166,8 @@ class Q {
       for (const p of this.payload) {
         const row = { ...(DEFAULTS[this.t]?.() || {}), ...p };
         if (this.t === 'todo_people') {   // mimic todo_person_stamp()
-          row.email = String(row.email).trim().toLowerCase();
-          row.user_id = row.user_id || DB.profiles.find((x) => x.email === row.email && x.role !== 'pending')?.id || null;
+          if (row.email != null) row.email = String(row.email).trim().toLowerCase();
+          row.user_id = row.user_id || (row.email && DB.profiles.find((x) => x.email === row.email && x.role !== 'pending')?.id) || null;
         }
         const clash = this.violates(row);
         if (clash) {
@@ -175,6 +189,7 @@ class Q {
         if (this.t === 'todo_items') {   // mimic todo_item_stamp()
           r.created_by = before.created_by;
           if (r.done && !before.done) { r.done_at = now(); r.done_by = ME; } else if (!r.done) { r.done_at = null; r.done_by = null; }
+          if (r.abandoned && !before.abandoned) { r.abandoned_at = now(); r.abandoned_by = ME; } else if (!r.abandoned) { r.abandoned_at = null; r.abandoned_by = null; }
         }
         if (this.t === 'projects') {
           if (CONTENT.some((k) => JSON.stringify(before[k]) !== JSON.stringify(r[k]))) { r.version = before.version + 1; r.updated_at = now(); snapshot(r, r.last_change_note); }

@@ -44,6 +44,7 @@ const shot = (page, n) => page.screenshot({ path: path.join(process.env.SHOT_DIR
 const db = (page, expr) => page.evaluate(`(() => { const DB = window.__MOCK_DB__; return ${expr}; })()`);
 const col = (id) => `.mcol:has(a.mname[href="#/m/${id}"])`;
 const pidOf = (page, email) => db(page, `DB.todo_people.find((p) => p.email === '${email}').id`);
+const listOf = (page, kind) => db(page, `DB.todo_people.find((p) => p.kind === '${kind}').id`);
 let P, S;   // roster ids of the PI and the student (new on every page load)
 
 let page;
@@ -53,11 +54,11 @@ try {
   await page.goto(BASE + '#/');
   await page.waitForSelector('.mcol');
   P = await pidOf(page, 'pi@lab.org'); S = await pidOf(page, 'stu@lab.org');
-  if ((await page.locator('.mcol').count()) !== 2) throw new Error('expected 2 member columns (pending user hidden)');
-  if ((await db(page, 'DB.todo_people.filter((p) => p.color).length')) !== 2) throw new Error('admin should save default colours for everyone');
-  const [c1, c2] = await db(page, 'DB.todo_people.map((r) => r.color)');
-  if (c1 === c2) throw new Error('default colours should differ');
-  ok('board shows one coloured column per member; default colours saved and distinct');
+  if ((await page.locator('.mcol:not(.shared)').count()) !== 2) throw new Error('expected 2 member columns (pending user hidden)');
+  if ((await page.locator('.mcol.shared').count()) !== 2) throw new Error('expected the PI list and the Lab list');
+  const cols = await db(page, 'DB.todo_people.map((r) => r.color)');
+  if (cols.some((c) => !c) || new Set(cols).size !== cols.length) throw new Error('admin should save distinct default colours for every list');
+  ok('board shows the two shared lists and one coloured column per member; distinct colours saved');
   const logged = await db(page, 'DB.access_log.map((r) => r.site + ":" + r.event).join()');
   if (logged !== 'todo:visit') throw new Error(`expected one to-do visit in the access log, got "${logged}"`);
   ok('visit recorded in the access log');
@@ -126,11 +127,11 @@ try {
   await page.waitForSelector('text=hard to tell apart');
   ok('identical colours are flagged');
   await page.click(`[data-colour="${S}"]`);
-  await page.fill('#custom', '#2a9d8f');
+  await page.fill('#custom', '#5e2b97');
   await page.dispatchEvent('#custom', 'input');
   await page.click('[data-a=save]');
   await page.waitForFunction(() => !document.body.innerText.includes('hard to tell apart'));
-  if ((await db(page, `DB.todo_people.find((r) => r.id === '${S}').color`)) !== '#2a9d8f') throw new Error('colour not saved');
+  if ((await db(page, `DB.todo_people.find((r) => r.id === '${S}').color`)) !== '#5e2b97') throw new Error('colour not saved');
   ok('admin changes a member’s colour');
 
   await page.selectOption(`form.grant[data-page="${P}"] select`, STU);
@@ -158,14 +159,14 @@ try {
   ok('admin adds a person before they join (and to the allowlist) and records their to-dos');
   await shot(page, 'board-new-person');
   await page.goto(BASE + '#/settings');
-  await page.click(`[data-hide="${J}"]`);
-  await page.waitForSelector('details.hidden-people summary:has-text("Hidden (1)")');
+  await page.click(`[data-archive="${J}"]`);
+  await page.waitForSelector('details.hidden-people summary:has-text("Archived (1)")');
   await page.goto(BASE + '#/');
   await page.waitForSelector('.mcol');
-  if (await page.locator(col(J)).count()) throw new Error('hidden person should not have a column');
+  if (await page.locator(col(J)).count()) throw new Error('archived person should not have a column');
   await page.goto(BASE + '#/settings');
   await page.click('details.hidden-people summary');
-  await page.click(`[data-show="${J}"]`);
+  await page.click(`[data-restore="${J}"]`);
   await page.waitForFunction(() => !document.querySelector('details.hidden-people'));
   await page.click(`[data-edit-person="${J}"]`);
   await page.fill('#person [name=name]', 'Jane N.');
@@ -175,7 +176,38 @@ try {
   await page.click('.modal [data-a=yes]');
   await page.waitForFunction(() => !document.body.innerText.includes('Jane N.'));
   if (await db(page, `DB.todo_items.some((i) => i.title === 'Complete safety training')`)) throw new Error('removing a person should remove their items');
-  ok('admin hides, shows, renames and removes a person');
+  ok('admin archives, restores, renames and removes a person');
+
+  // shared lists: admin designates the student to tick PI-list items
+  const PIL = await listOf(page, 'pi'), LAB = await listOf(page, 'lab');
+  await page.goto(BASE + '#/');
+  await page.fill(`form[data-add="${PIL}"] [name=title]`, 'Sign off the ethics amendment');
+  await page.press(`form[data-add="${PIL}"] [name=title]`, 'Enter');
+  await page.waitForSelector(`${col(PIL)} .item:has-text("Sign off the ethics amendment")`);
+  await page.waitForSelector(`${col(PIL)} .rule:has-text("only people an admin designated can tick")`);
+  await page.goto(BASE + '#/settings');
+  await page.selectOption(`form.grant[data-page="${PIL}"] select`, STU);
+  await page.click(`form.grant[data-page="${PIL}"] button`);
+  await page.waitForSelector(`[data-revoke="${PIL}|${STU}"]`);
+  if (await page.locator(`form.grant[data-page="${LAB}"]`).count()) throw new Error('Lab list needs no designations');
+  if (await page.locator(`[data-remove-person="${PIL}"]`).count()) throw new Error('shared lists cannot be removed');
+  ok('admin adds to the PI list and designates who can tick its items');
+
+  // private list: shown to the admin in a separate section
+  await page.goto(BASE + '#/settings');
+  await page.click(`[data-private="${S}"]`);
+  await page.click('.modal [data-a=yes]');
+  await page.waitForSelector('text=List is now private');
+  if (!(await db(page, `DB.todo_people.find((p) => p.id === '${S}').private`))) throw new Error('private not saved');
+  await page.goto(BASE + '#/');
+  await page.waitForSelector(`.private-section ${col(S)}`);
+  if ((await page.locator(`.page-head ~ .cols ${col(S)}`).count())) throw new Error('private list must not be in the main board');
+  await page.waitForSelector(`${col(S)} .lock`);
+  ok('admin makes a list private; it moves to a separate "Private lists" section');
+  await shot(page, 'board-private');
+  await page.goto(BASE + '#/settings');
+  await page.click(`[data-public="${S}"]`);
+  await page.waitForSelector('text=List is visible to all members');
   await page.close();
 
   // ---------------- student (member) ----------------
@@ -205,14 +237,69 @@ try {
   await page.waitForSelector('text=Only the person who added it, or an admin, can delete it.');
   await page.click('[data-a=cancel]');
   ok('member: own list editable, others read-only; cannot delete items the PI added');
+  await page.evaluate(([piPerson, stuPerson]) => {
+    for (const p of window.__MOCK_DB__.todo_people) if (p.id === piPerson || p.id === stuPerson) p.private = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, [P, S]);
+  await page.waitForFunction((sel) => !document.querySelector(sel), col(P));
+  if (await page.locator('.item:has-text("PI task")').count()) throw new Error('private list items must be hidden from other members');
+  await page.waitForSelector(`${col(S)} .lock`);
+  if (await page.locator('.private-section').count()) throw new Error('members do not get the admin private section');
+  await page.waitForSelector(`form[data-add="${S}"]`);
+  ok('member: another person’s private list is invisible; own private list visible with a lock and still editable');
+  await page.evaluate(() => { for (const p of window.__MOCK_DB__.todo_people) p.private = false; document.dispatchEvent(new Event('visibilitychange')); });
+  await page.waitForSelector(col(P));
   await shot(page, 'member-view');
+
+  // shared lists as a member (not designated): add to both; tick Lab item; cannot tick PI item; abandon own PI item
+  const PIL2 = await listOf(page, 'pi'), LAB2 = await listOf(page, 'lab');
+  await page.fill(`form[data-add="${PIL2}"] [name=title]`, 'Sign my fellowship form');
+  await page.press(`form[data-add="${PIL2}"] [name=title]`, 'Enter');
+  await page.fill(`form[data-add="${LAB2}"] [name=title]`, 'Order pipette tips');
+  await page.press(`form[data-add="${LAB2}"] [name=title]`, 'Enter');
+  await page.waitForSelector(`${col(LAB2)} .item:has-text("Order pipette tips")`);
+  await page.check(`${col(LAB2)} .item:has-text("Order pipette tips") [data-check]`);
+  await page.waitForSelector(`${col(LAB2)} .item.done:has-text("by Student B")`);
+  if (!(await page.isDisabled(`${col(PIL2)} .item:has-text("Sign my fellowship form") [data-check]`))) throw new Error('undesignated member must not tick PI items');
+  await page.evaluate(([pil, piUser]) => {
+    const t = new Date().toISOString();
+    window.__MOCK_DB__.todo_items.push({ id: crypto.randomUUID(), person_id: pil, title: 'Someone elses PI request', details: '', meeting_date: '2026-11-28', due_date: null,
+      done: false, abandoned: false, created_by: piUser, created_at: t, updated_at: t });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, [PIL2, PI]);
+  await page.waitForSelector(`${col(PIL2)} .item:has-text("Someone elses PI request")`);
+  if (await page.locator(`${col(PIL2)} .item:has-text("Someone elses PI request") [data-abandon], ${col(PIL2)} .item:has-text("Someone elses PI request") [data-edit]`).count())
+    throw new Error('cannot abandon or edit someone else’s PI item');
+  await page.hover(`${col(PIL2)} .item:has-text("Sign my fellowship form")`);
+  await page.click(`${col(PIL2)} .item:has-text("Sign my fellowship form") [data-abandon]`);
+  await page.click('.modal [data-a=yes]');
+  await page.waitForSelector(`${col(PIL2)} .item.abandoned:has-text("abandoned")`);
+  if (!(await db(page, `DB.todo_items.find((i) => i.title === 'Sign my fellowship form').abandoned`))) throw new Error('abandon not saved');
+  await page.hover(`${col(PIL2)} .item:has-text("Sign my fellowship form")`);
+  await page.click(`${col(PIL2)} .item:has-text("Sign my fellowship form") [data-unabandon]`);
+  await page.waitForFunction(() => !window.__MOCK_DB__.todo_items.find((i) => i.title === 'Sign my fellowship form').abandoned);
+  await page.hover(`${col(PIL2)} .item:has-text("Sign my fellowship form")`);
+  await page.click(`${col(PIL2)} .item:has-text("Sign my fellowship form") [data-edit]`);
+  if (await page.locator('.modal [data-a=delete]').count()) throw new Error('members cannot delete PI-list items');
+  await page.click('.modal [data-a=cancel]');
+  ok('member: adds to both shared lists; ticks Lab item (name shown); cannot tick PI items; abandons and restores own PI item');
+  await page.evaluate(([pil, stu]) => {
+    window.__MOCK_DB__.todo_editors.push({ page_person: pil, editor: stu });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, [PIL2, STU]);
+  await page.waitForSelector(`${col(PIL2)} .item:has-text("Someone elses PI request") [data-check]:not([disabled])`);
+  await page.check(`${col(PIL2)} .item:has-text("Someone elses PI request") [data-check]`);
+  await page.waitForSelector(`${col(PIL2)} .item.done:has-text("by Student B")`);
+  ok('member designated by the admin ticks PI-list items');
+  await shot(page, 'shared-lists');
 
   await page.goto(BASE + '?as=b#/settings');
   await page.waitForSelector('.tbl.colours');
   if (await page.locator(`[data-colour="${P}"]`).count()) throw new Error('member must not change PI colour');
   if (await page.locator('form.grant').count()) throw new Error('member must not grant access');
   if (await page.locator('#add-person').count()) throw new Error('member must not add people');
-  if (await page.locator('[data-hide]').count()) throw new Error('member must not hide people');
+  if (await page.locator('[data-archive]').count()) throw new Error('member must not archive people');
+  if (await page.locator('[data-private]').count()) throw new Error('member must not make lists private');
   await page.click(`[data-colour="${S}"]`);
   await page.click('.palette .sw >> nth=5');
   await page.click('[data-a=save]');

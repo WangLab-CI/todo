@@ -15,16 +15,20 @@ To-do lists for each lab member, recorded during group meetings and ticked off a
 | **Board** | One column per member, in that member's colour. Type a to-do into a member's column and press Enter. Items are recorded under the **meeting date** shown at the top (today by default; pick an earlier date to enter items from a past meeting). Members tick items off as they complete them; the database records who ticked it and when. Optional due dates; overdue items are shown in red. |
 | **Member page** | One member's full list: open and completed items, details, and a filter by meeting. |
 | **Meetings** | Every meeting date with the items recorded at it and how many are done. **Copy as text** gives a plain-text list for minutes or email. |
-| **People & access** | The roster. **Admins can add a person by name and email before they join** (for example, a new student), optionally adding the email to the member allowlist at the same time, and record to-dos for them straight away. When that person first signs in with that email, the list becomes theirs. Admins can also rename, hide (keeps items; e.g. alumni) or remove people. Each person's colour (16-colour palette, every pair at least CIE76 ΔE 15 apart, or any custom colour); identical or very similar colours (ΔE < 15) are flagged. Shows who can edit which list; admins can grant extra edit access. |
+| **People & access** | The roster. **Admins can add a person by name and email before they join** (for example, a new student), optionally adding the email to the member allowlist at the same time, and record to-dos for them straight away. When that person first signs in with that email, the list becomes theirs. Admins can also rename, archive (off the board for everyone, items kept; e.g. alumni) or remove people, and **make a person's list private**: hidden from other members, shown to admins in a separate **Private lists** section on the board. Each person's colour (16-colour palette, every pair at least CIE76 ΔE 15 apart, or any custom colour); identical or very similar colours (ΔE < 15) are flagged. Shows who can edit which list; admins can grant extra edit access. |
 
 ## Who can do what
 
 | | member | admin |
 |---|---|---|
-| Read every member's list | ✓ | ✓ |
+| Read every member's list | all except 🔒 private lists (their own private list, and ones they can edit, are visible) | ✓ |
 | Add, edit, tick off items on **own** list | ✓ | ✓ |
 | Add, edit, tick off items on **another** member's list | only if an admin granted it | ✓ |
-| Add, rename, hide or remove people | | ✓ |
+| Add, rename, archive or remove people; make a list private | | ✓ |
+| Add to the PI list / Lab list | ✓ | ✓ |
+| Tick PI-list items | if designated by an admin | ✓ |
+| Tick Lab-list items | ✓ | ✓ |
+| Abandon a PI-list item | ones they added | all |
 | Delete an item | only items they added | all |
 | Change colour and display name | own | anyone's |
 | Grant / remove edit access to a list | | ✓ |
@@ -46,6 +50,24 @@ Other members' ticks appear without reloading when Supabase Realtime is availabl
 
 Members are given an unused palette colour the first time they, or an admin, open the site. Colours can be changed under **Colours & access**.
 
+## Shared lists
+
+Two lists at the top of the board belong to no one in particular:
+
+| | **PI list** | **Lab list** |
+|---|---|---|
+| Add items | every member | every member |
+| Tick complete | admins and members an admin designates (People & access → Who can edit which list → PI list) | every member |
+| Change an item's text | whoever added it, or an admin | whoever added it, or an admin |
+| Abandon an item | whoever added it, or an admin (it stays on the list, marked abandoned, and can be restored) | — |
+| Delete an item | admins only (abandon keeps a record) | whoever added it, or an admin |
+
+The full names of who added, ticked or abandoned each item, and when, are shown on both lists. The rules are enforced in the database (`todo_item_rules()` trigger and the delete policy), not only in the page. Admins can rename either list, change its colour, archive it or make it private.
+
+## Private lists
+
+A private list (and its items) can be read only by that person, admins, and members an admin has given edit access to that list. This is enforced in the database (`todo_can_view()` in the read policies), so other members cannot see it on the board, the Meetings page, or by querying the API. The person sees their own list as usual, marked 🔒 private.
+
 ## Updating from the first version
 
 The first version kept lists per signed-in account. The current `supabase/todo_schema.sql` keeps them per person on a roster (`todo_people`), so people can be added before they join. Re-running the file upgrades the database in place: every existing item, colour and edit permission is carried over (checked by `tests/test_todo_migration.sql`). Run it in the SQL Editor **before** the site update goes live; until then the site shows "The to-do tables need setting up or updating".
@@ -62,7 +84,7 @@ site/
   js/colors.js        palette, contrast, colour-difference checks (pure functions)
   js/todo.js          router and pages
 supabase/todo_schema.sql   tables, triggers, RLS (idempotent; run after the portal's schema.sql; upgrades v1)
-tests/                     colour unit tests, RLS tests, upgrade test (fixtures/todo_schema_v1.sql), browser smoke test
+tests/                     colour unit tests, RLS tests, upgrade tests (fixtures/todo_schema_v1.sql, v2), browser smoke test
 ```
 
 - On deploy, `scripts/version-assets.mjs` adds `?v=<commit>` to every local script, stylesheet and module import, so browsers load the new files after an update.

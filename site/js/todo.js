@@ -55,10 +55,12 @@ const isAdmin = () => state.profile?.role === 'admin';
 const person = (pid) => T.byId.get(pid);
 const profileOf = (p) => (p?.user_id ? state.profiles.get(p.user_id) : null);
 const myPid = () => T.people.find((p) => p.user_id === me())?.id;
+const SHARED_NAMES = { pi: 'PI list', lab: 'Lab list' };
 const personName = (pid) => {
   const p = person(pid);
   if (!p) return 'removed person';
-  return p.name || profileOf(p)?.full_name || p.email.split('@')[0];
+  if (p.kind && p.kind !== 'person') return p.name || SHARED_NAMES[p.kind];
+  return p.name || profileOf(p)?.full_name || (p.email || '').split('@')[0];
 };
 const userName = (uid) => {
   const p = T.people.find((x) => x.user_id === uid);
@@ -72,16 +74,37 @@ const left = (p) => joined(p) && profileOf(p)?.role === 'pending';   // removed 
 const isMine = (pid) => !!pid && person(pid)?.user_id === me();
 const rank = (p) => (profileOf(p)?.role === 'admin' ? 0 : 1);
 // people shown as columns: active, and not people who have since lost access
-const people = () => T.people.filter((p) => p.active && !left(p))
+const kindOf = (pid) => person(pid)?.kind || 'person';
+const isShared = (pid) => kindOf(pid) !== 'person';
+const people = () => T.people.filter((p) => (p.kind || 'person') === 'person' && p.active && !left(p))
   .sort((a, b) => rank(a) - rank(b) || personName(a.id).localeCompare(personName(b.id)));
+// the shared PI list and Lab list (PI list first)
+const sharedLists = () => T.people.filter((p) => p.kind && p.kind !== 'person' && p.active)
+  .sort((a, b) => (a.kind === 'pi' ? 0 : 1) - (b.kind === 'pi' ? 0 : 1));
+const allLists = () => [...sharedLists(), ...people()];
 
-const canEdit = (pid) => isAdmin() || isMine(pid) || T.editors.some((e) => e.page_person === pid && e.editor === me());
-const canDelete = (it) => isAdmin() || (canEdit(it.person_id) && it.created_by === me());
+const designated = (pid) => T.editors.some((e) => e.page_person === pid && e.editor === me());
+// can add to the list (shared lists: every member)
+const canEdit = (pid) => isAdmin() || isMine(pid) || designated(pid) || (isShared(pid) && !person(pid)?.private);
+// can tick the item complete (PI list: admins and people an admin designated)
+const canComplete = (it) => !it.abandoned
+  && (kindOf(it.person_id) === 'pi' ? isAdmin() || designated(it.person_id) : canEdit(it.person_id));
+// can change the item's text, due date, meeting or list (shared lists: whoever added it)
+const canChange = (it) => (isShared(it.person_id) ? isAdmin() || it.created_by === me() : canEdit(it.person_id));
+const canAbandon = (it) => kindOf(it.person_id) === 'pi' && (isAdmin() || it.created_by === me());
+const canDelete = (it) => isAdmin() || (canEdit(it.person_id) && it.created_by === me() && kindOf(it.person_id) !== 'pi');
 const canColour = (pid) => isAdmin() || isMine(pid);
 
 const colorOf = (pid) => T.colors.get(pid) || '#888888';
 const mc = (pid) => { const c = colorOf(pid); return `--mc:${c};--mc-fg:${textOn(c)}`; };
-const chip = (pid) => `<span class="pchip" style="${mc(pid)}">${esc(personName(pid))}</span>`;
+const chip = (pid) => `<span class="pchip" style="${mc(pid)}">${person(pid)?.private ? '🔒 ' : ''}${esc(personName(pid))}</span>`;
+const LOCK_TITLE = 'Private list: only this person, admins and members given edit access can see it';
+const lockBadge = (pid) => (person(pid)?.private ? `<span class="ro lock" title="${LOCK_TITLE}">🔒 private</span>` : '');
+const viewersText = (pid) => {
+  const eds = T.editors.filter((e) => e.page_person === pid).map((e) => userName(e.editor));
+  const who = person(pid)?.user_id ? first(personName(pid)) : null;
+  return ['admins', who, ...eds].filter(Boolean).join(', ');
+};
 
 // ---------------------------------------------------------------------
 // Formatting
@@ -95,7 +118,9 @@ function fmtDay(d) {
 const fmtWhen = (ts) => (ts ? fmtDay(localDay(new Date(ts))) : '');
 const linkify = (s) => esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
 const openSort = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || a.created_at.localeCompare(b.created_at);
-const doneSort = (a, b) => (b.done_at || '').localeCompare(a.done_at || '');
+const closedAt = (i) => i.done_at || i.abandoned_at || '';
+const doneSort = (a, b) => closedAt(b).localeCompare(closedAt(a));
+const isOpen = (i) => !i.done && !i.abandoned;
 const DAY = 86400e3;
 
 // ---------------------------------------------------------------------
@@ -104,7 +129,7 @@ const DAY = 86400e3;
 async function loadData() {
   const [items, ppl, eds, allow] = await Promise.all([
     fetchAll('todo_items', '*', (q) => q.order('created_at')),
-    sb.from('todo_people').select('id,email,name,color,user_id,active,created_at').then(check),
+    sb.from('todo_people').select('id,kind,email,name,color,user_id,active,private,created_at').then(check),
     sb.from('todo_editors').select('page_person,editor').then(check),
     isAdmin() ? sb.from('allowlist').select('email,role').then(check) : Promise.resolve([]),
   ]);
@@ -119,13 +144,13 @@ async function loadData() {
 
 function recomputeColors() {
   const saved = new Map(T.people.filter((p) => isHex(p.color)).map((p) => [p.id, p.color]));
-  const defaults = assignDefaults(people().map((p) => p.id), saved);
+  const defaults = assignDefaults(allLists().map((p) => p.id), saved);
   T.colors = new Map(T.people.map((p) => [p.id, saved.get(p.id) || defaults.get(p.id) || '#888888']));
 }
 
 // Save the default colour for me (and, for an admin, everyone shown) so colours stay put.
 async function ensureColours() {
-  const missing = people().filter((p) => !p.color && (isMine(p.id) || isAdmin()));
+  const missing = allLists().filter((p) => !p.color && (isMine(p.id) || isAdmin()));
   for (const p of missing) {
     const { error } = await sb.from('todo_people').update({ color: T.colors.get(p.id) }).eq('id', p.id);
     if (error) { console.warn('Could not save default colour', error); return; }
@@ -169,37 +194,56 @@ async function toggle(id, done) {
   rerender();
 }
 
+async function setAbandoned(id, abandoned) {
+  const it = T.items.find((x) => x.id === id);
+  if (!it) return;
+  if (abandoned && !(await confirmDialog(`Abandon “${it.title}”? It stays on the PI list, marked as abandoned by you. You can restore it later.`))) return;
+  try { await updateItem(id, { abandoned }); toast(abandoned ? 'Abandoned' : 'Restored', 'ok'); }
+  catch (e) { fail(e, 'Not saved'); }
+  rerender();
+}
+
 // ---------------------------------------------------------------------
 // Shared pieces of UI
 // ---------------------------------------------------------------------
 function itemHtml(it, { full = false, showOwner = false } = {}) {
-  const editable = canEdit(it.person_id);
-  const overdue = !it.done && it.due_date && it.due_date < localDay();
+  const tickable = canComplete(it);
+  const shared = isShared(it.person_id);
+  const nm = (uid) => esc(shared ? userName(uid) : first(userName(uid)));   // full names on shared lists
+  const overdue = isOpen(it) && it.due_date && it.due_date < localDay();
+  const why = it.abandoned ? 'Abandoned items cannot be ticked'
+    : kindOf(it.person_id) === 'pi' ? 'Only people an admin designated can tick items on the PI list' : 'Read only: not your list';
   const meta = [];
   if (showOwner) meta.push(chip(it.person_id));
   if (it.due_date) meta.push(`<span class="due">due ${fmtDay(it.due_date)}</span>`);
   if (full || showOwner) meta.push(`meeting ${fmtDay(it.meeting_date)}`);
   else if (it.meeting_date !== T.meetingDate) meta.push(`from ${fmtDay(it.meeting_date)}`);
   const ownerUid = person(it.person_id)?.user_id;
-  if (it.created_by && it.created_by !== ownerUid) meta.push(`added by ${esc(first(userName(it.created_by)))}`);
-  if (it.done) meta.push(`✓ ${fmtWhen(it.done_at)}${it.done_by && it.done_by !== ownerUid ? ` by ${esc(first(userName(it.done_by)))}` : ''}`);
-  return `<li class="item${it.done ? ' done' : ''}${overdue ? ' overdue' : ''}" data-id="${it.id}" style="${mc(it.person_id)}">
-    <input type="checkbox" data-check="${it.id}" ${it.done ? 'checked' : ''} ${editable ? '' : 'disabled'}
-      aria-label="Mark “${esc(it.title)}” as ${it.done ? 'not done' : 'done'}" title="${editable ? '' : 'Read only: not your list'}">
+  if (it.created_by && it.created_by !== ownerUid) meta.push(`added by ${nm(it.created_by)}`);
+  if (it.done) meta.push(`✓ ${fmtWhen(it.done_at)}${it.done_by && it.done_by !== ownerUid ? ` by ${nm(it.done_by)}` : ''}`);
+  if (it.abandoned) meta.push(`<span class="abandoned-tag">abandoned ${fmtWhen(it.abandoned_at)}${it.abandoned_by ? ` by ${nm(it.abandoned_by)}` : ''}</span>`);
+  const actions = [
+    canAbandon(it) && !it.done && !it.abandoned ? `<button class="ghost small icon" data-abandon="${it.id}" title="Abandon: keep it on the list, marked as abandoned">Abandon</button>` : '',
+    canAbandon(it) && it.abandoned ? `<button class="ghost small icon" data-unabandon="${it.id}" title="Put it back on the open list">Restore</button>` : '',
+    canChange(it) ? `<button class="ghost small icon" data-edit="${it.id}" title="Edit" aria-label="Edit">✎</button>` : '',
+  ].join('');
+  return `<li class="item${it.done ? ' done' : ''}${it.abandoned ? ' abandoned' : ''}${overdue ? ' overdue' : ''}" data-id="${it.id}" style="${mc(it.person_id)}">
+    <input type="checkbox" data-check="${it.id}" ${it.done ? 'checked' : ''} ${tickable ? '' : 'disabled'}
+      aria-label="Mark “${esc(it.title)}” as ${it.done ? 'not done' : 'done'}" title="${tickable ? '' : why}">
     <div class="ibody">
       <div class="ttl">${linkify(it.title)}</div>
       ${it.details ? `<div class="details${full ? '' : ' clamp2'}">${linkify(it.details)}</div>` : ''}
       ${meta.length ? `<div class="meta">${meta.join(' · ')}</div>` : ''}
     </div>
-    ${editable ? `<button class="ghost small icon" data-edit="${it.id}" title="Edit" aria-label="Edit">✎</button>` : ''}
+    ${actions}
   </li>`;
 }
 
 function addFormHtml(owner, { full = false } = {}) {
   if (!canEdit(owner)) return '';
-  const who = isMine(owner) ? 'yourself' : first(personName(owner));
+  const ph = isShared(owner) ? `Add to the ${personName(owner)}…` : `Add a to-do for ${isMine(owner) ? 'yourself' : first(personName(owner))}…`;
   return `<form class="add${full ? ' full' : ''}" data-add="${owner}">
-    <input name="title" required maxlength="500" autocomplete="off" data-keep="add-${owner}" placeholder="Add a to-do for ${esc(who)}…">
+    <input name="title" required maxlength="500" autocomplete="off" data-keep="add-${owner}" placeholder="${esc(ph)}">
     ${full ? `<textarea name="details" rows="2" data-keep="details-${owner}" placeholder="Details (optional)"></textarea>` : ''}
     <div class="row">
       <label class="due-in" title="Due date (optional)">due <input type="date" name="due" data-keep="due-${owner}"></label>
@@ -216,7 +260,11 @@ function bindItems(root) {
   };
   root.onclick = (e) => {
     const b = e.target.closest('[data-edit]');
-    if (b) editDialog(b.dataset.edit);
+    if (b) return editDialog(b.dataset.edit);
+    const a = e.target.closest('[data-abandon]');
+    if (a) return setAbandoned(a.dataset.abandon, true);
+    const r = e.target.closest('[data-unabandon]');
+    if (r) setAbandoned(r.dataset.unabandon, false);
   };
   root.querySelectorAll('form[data-add]').forEach((f) => (f.onsubmit = async (e) => {
     e.preventDefault();
@@ -256,17 +304,22 @@ function boardView(root, { params }) {
   const cutoff = Date.now() - 7 * DAY;
   const col = (p) => {
     const mine = T.items.filter((i) => i.person_id === p.id);
-    const open = mine.filter((i) => !i.done).sort(openSort);
-    const done = mine.filter((i) => i.done).sort(doneSort);
-    const shownDone = show === 'all' ? done : show === 'recent' ? done.filter((i) => new Date(i.done_at).getTime() >= cutoff) : [];
+    const open = mine.filter(isOpen).sort(openSort);
+    const done = mine.filter((i) => !isOpen(i)).sort(doneSort);
+    const nAband = done.filter((i) => i.abandoned).length;
+    const shownDone = show === 'all' ? done : show === 'recent' ? done.filter((i) => new Date(closedAt(i)).getTime() >= cutoff) : [];
     const ro = !canEdit(p.id);
-    return `<section class="mcol" style="${mc(p.id)}">
+    const rule = p.kind === 'pi' ? 'Everyone can add · only people an admin designated can tick · whoever added an item can abandon it'
+      : p.kind === 'lab' ? 'Everyone can add and tick; names are recorded' : '';
+    return `<section class="mcol${rule ? ' shared' : ''}" style="${mc(p.id)}">
       <header>
         <a class="mname" href="#/m/${p.id}">${esc(personName(p.id))}</a>
         ${isMine(p.id) ? '<span class="you">you</span>' : ''}
-        ${joined(p) ? '' : '<span class="ro" title="Added by an admin; the list becomes theirs when they first sign in with this email">not signed in yet</span>'}
-        <span class="count">${open.length} open${done.length ? ` · ${done.length} done` : ''}</span>
+        ${joined(p) || rule ? '' : '<span class="ro" title="Added by an admin; the list becomes theirs when they first sign in with this email">not signed in yet</span>'}
+        ${lockBadge(p.id)}
+        <span class="count">${open.length} open${done.length - nAband ? ` · ${done.length - nAband} done` : ''}${nAband ? ` · ${nAband} abandoned` : ''}</span>
         ${ro ? '<span class="ro" title="You can read but not edit this list">read only</span>' : ''}
+        ${rule ? `<div class="rule small muted">${rule}</div>` : ''}
       </header>
       ${addFormHtml(p.id)}
       <ul class="items">${open.map((i) => itemHtml(i)).join('') || '<li class="empty muted small">Nothing open.</li>'}</ul>
@@ -286,7 +339,16 @@ function boardView(root, { params }) {
       </div>
     </div>
     ${T.meetingDate !== localDay() ? `<p class="notice small">New items will be recorded under the meeting of <b>${fmtDay(T.meetingDate)}</b>, not today.</p>` : ''}
-    <div class="cols">${people().map(col).join('')}</div>
+    ${sharedLists().some((p) => !(isAdmin() && p.private)) ? `<h2 class="board-sub">Shared lists</h2>
+      <div class="cols">${sharedLists().filter((p) => !(isAdmin() && p.private)).map(col).join('')}</div>
+      <h2 class="board-sub">People</h2>` : ''}
+    <div class="cols">${(isAdmin() ? people().filter((p) => !p.private) : people()).map(col).join('')}</div>
+    ${isAdmin() && allLists().some((p) => p.private) ? `<section class="private-section">
+      <h2>🔒 Private lists</h2>
+      <p class="muted small">Hidden from other members. Only the person, admins and members given edit access can see these lists.
+        Change this on <a href="#/settings">People &amp; access</a>.</p>
+      <div class="cols">${allLists().filter((p) => p.private).map(col).join('')}</div>
+    </section>` : ''}
     ${isAdmin() ? '<p class="muted small"><a href="#/settings">+ Add a person</a> (for example, someone joining the lab who has not signed in yet).</p>' : ''}`;
   root.querySelector('#show').onchange = (e) => { location.hash = `#/?show=${e.target.value}`; };
   bindMeetingDate(root);
@@ -303,16 +365,22 @@ function memberView(root, { id, params }) {
   const meetings = [...new Set(mine.map((i) => i.meeting_date))].sort().reverse();
   const m = meetings.includes(params.meeting) ? params.meeting : '';
   const list = m ? mine.filter((i) => i.meeting_date === m) : mine;
-  const open = list.filter((i) => !i.done).sort(openSort);
-  const done = list.filter((i) => i.done).sort(doneSort);
+  const open = list.filter(isOpen).sort(openSort);
+  const done = list.filter((i) => !isOpen(i)).sort(doneSort);
+  const nAband = done.filter((i) => i.abandoned).length;
   const delegates = T.editors.filter((e) => e.page_person === id).map((e) => e.editor);
+  const delegatesText = delegates.length ? delegates.map((d) => esc(userName(d))).join(', ') : '';
+  const rules = p.kind === 'pi'
+    ? `Everyone can add items. Ticking complete: admins${delegatesText ? `, ${delegatesText}` : ''}. Whoever added an item can abandon it; only admins can delete.`
+    : p.kind === 'lab' ? 'Everyone can add items and tick them complete; the names of who added and who ticked are recorded.'
+    : `${joined(p) ? `Can edit this list: ${esc(first(personName(id)))}, admins` : 'Not signed in yet. Until then, admins can edit this list'}${delegatesText ? `, ${delegatesText}` : ''}.`;
   root.innerHTML = `
     <div class="crumbs"><a href="#/">← Board</a></div>
     <section class="member-head" style="${mc(id)}">
       <div>
         <h1>${esc(personName(id))}${isMine(id) ? ' <span class="you">you</span>' : ''}</h1>
-        <div class="small">${joined(p) ? `Can edit this list: ${esc(first(personName(id)))}, admins` : 'Not signed in yet. Until then, admins can edit this list'}${delegates.length ? `, ${delegates.map((d) => esc(userName(d))).join(', ')}` : ''}.
-          Everyone in the lab can read it.${p.active ? '' : ' <b>Hidden from the board.</b>'}</div>
+        <div class="small">${rules}
+          ${p.private ? `<b>🔒 Private:</b> only ${esc(viewersText(id))} can see it.` : 'Everyone in the lab can read it.'}${p.active ? '' : ' <b>Archived (not on the board).</b>'}</div>
       </div>
       ${canColour(id) ? '<button class="small" id="colour">Change colour</button>' : ''}
     </section>
@@ -329,7 +397,7 @@ function memberView(root, { id, params }) {
         </div>
       </div>
       <div class="card">
-        <h2>Done (${done.length})</h2>
+        <h2>Done (${done.length - nAband})${nAband ? ` · abandoned (${nAband})` : ''}</h2>
         <ul class="items roomy done-list">${done.map((i) => itemHtml(i, { full: true })).join('') || '<li class="empty muted">Nothing completed yet.</li>'}</ul>
       </div>
     </div>`;
@@ -353,7 +421,7 @@ function meetingsView(root, { params }) {
   }
   const d = byDate.has(params.d) ? params.d : dates[0];
   const items = byDate.get(d);
-  const owners = people().map((p) => p.id).filter((id) => items.some((i) => i.person_id === id));
+  const owners = allLists().map((p) => p.id).filter((id) => items.some((i) => i.person_id === id));
   for (const i of items) if (!owners.includes(i.person_id)) owners.push(i.person_id);   // hidden / former members
   const nDone = items.filter((i) => i.done).length;
   root.innerHTML = `
@@ -381,8 +449,8 @@ function meetingsView(root, { params }) {
     </div>`;
   root.querySelector('#copy').onclick = async () => {
     const text = [`To-dos from the meeting of ${fmtDay(d)}`, ''].concat(owners.flatMap((o) => [
-      `${personName(o)}:`,
-      ...items.filter((i) => i.person_id === o).map((i) => `  [${i.done ? 'x' : ' '}] ${i.title}${i.due_date ? ` (due ${fmtDay(i.due_date)})` : ''}`),
+      `${personName(o)}${person(o)?.private ? ' (private)' : ''}:`,
+      ...items.filter((i) => i.person_id === o).map((i) => `  [${i.done ? 'x' : i.abandoned ? '-' : ' '}] ${i.title}${i.due_date ? ` (due ${fmtDay(i.due_date)})` : ''}${isShared(o) && i.created_by ? ` (added by ${userName(i.created_by)}${i.done && i.done_by ? `; done by ${userName(i.done_by)}` : ''}${i.abandoned ? '; abandoned' : ''})` : ''}`),
       '',
     ])).join('\n');
     try { await navigator.clipboard.writeText(text); toast('Copied', 'ok'); }
@@ -395,6 +463,7 @@ function meetingsView(root, { params }) {
 // People & access: roster, colours, who can edit which list
 // ---------------------------------------------------------------------
 function statusHtml(p) {
+  if (p.kind && p.kind !== 'person') return '<span class="muted small">shared list</span>';
   if (joined(p)) return left(p) ? '<span class="muted small">no longer has access</span>' : '<span class="muted small">signed in</span>';
   if (!isAdmin()) return '<span class="muted small">not signed in yet</span>';
   const role = T.allow.get(p.email);
@@ -403,7 +472,7 @@ function statusHtml(p) {
 }
 
 function settingsView(root) {
-  const ps = people();
+  const ps = allLists();
   const hidden = T.people.filter((p) => !ps.includes(p)).sort((a, b) => personName(a.id).localeCompare(personName(b.id)));
   const clash = clashes(new Map(ps.map((p) => [p.id, colorOf(p.id)])));
   const clashWith = (id) => clash.filter((c) => c[0] === id || c[1] === id).map((c) => (c[0] === id ? c[1] : c[0]));
@@ -411,14 +480,16 @@ function settingsView(root) {
     const w = clashWith(p.id);
     return `<tr style="${mc(p.id)}" class="${ps.includes(p) ? '' : 'muted'}"><td><span class="swatch"></span></td>
       <td>${esc(personName(p.id))}${isMine(p.id) ? ' <span class="you">you</span>' : ''}
-        <div class="muted small">${esc(p.email)}</div>
+        <div class="muted small">${p.email ? esc(p.email) : p.kind === 'pi' ? 'everyone adds · designated people tick' : 'everyone adds and ticks'}</div>
         ${w.length ? `<div class="small error">colour similar to ${w.map((x) => esc(first(personName(x)))).join(', ')}</div>` : ''}</td>
-      <td>${statusHtml(p)}</td>
+      <td>${statusHtml(p)}${p.private ? `<div class="small" title="${LOCK_TITLE}">🔒 private</div>` : ''}</td>
       <td class="nowrap">
         ${canColour(p.id) ? `<button class="small" data-colour="${p.id}">Colour</button> <button class="small" data-edit-person="${p.id}">Edit</button>` : ''}
-        ${isAdmin() ? (p.active ? `<button class="small ghost" data-hide="${p.id}" title="Hide this column from the board; items are kept">Hide</button>`
-          : `<button class="small ghost" data-show="${p.id}">Show</button>`) : ''}
-        ${isAdmin() && !isMine(p.id) ? `<button class="small ghost danger" data-remove-person="${p.id}">Remove</button>` : ''}
+        ${isAdmin() ? (p.private ? `<button class="small ghost" data-public="${p.id}" title="Let all lab members see this list again">Make visible to all</button>`
+          : `<button class="small ghost" data-private="${p.id}" title="${LOCK_TITLE}">Make private</button>`) : ''}
+        ${isAdmin() ? (p.active ? `<button class="small ghost" data-archive="${p.id}" title="Take this column off the board for everyone (e.g. alumni); items are kept">Archive</button>`
+          : `<button class="small ghost" data-restore="${p.id}">Restore</button>`) : ''}
+        ${isAdmin() && !isMine(p.id) && !isShared(p.id) ? `<button class="small ghost danger" data-remove-person="${p.id}">Remove</button>` : ''}
       </td></tr>`;
   };
   root.innerHTML = `
@@ -443,23 +514,25 @@ function settingsView(root) {
         <h2>People and colours</h2>
         <p class="muted small">Each person’s list, check boxes and name tags use their colour. Members can change their own colour and name; admins can change anyone’s.</p>
         <div class="tbl-wrap"><table class="tbl colours"><tbody>${ps.map(row).join('')}</tbody></table></div>
-        ${hidden.length ? `<details class="hidden-people"><summary>Hidden (${hidden.length})</summary>
+        ${hidden.length ? `<details class="hidden-people"><summary>Archived (${hidden.length})</summary>
           <div class="tbl-wrap"><table class="tbl colours"><tbody>${hidden.map(row).join('')}</tbody></table></div></details>` : ''}
       </section>
       <section class="card">
         <h2>Who can edit which list</h2>
-        <p class="muted small">Everyone in the lab can read every list. Each member can edit their own list; admins can edit all lists.
+        <p class="muted small">Everyone in the lab can read every list, except 🔒 private lists, which only the person, admins and members given edit access can see.
+          Each member can edit their own list; admins can edit all lists. On the shared PI list, only admins and the people designated below can tick items complete.
           ${isAdmin() ? 'You can also let a member edit someone else’s list (for example, a postdoc helping a student).' : 'Only admins can grant extra edit access.'}
           Membership and admin roles are managed on the paper portal’s <a href="/paper_database/#/admin">Admin</a> page.</p>
         <div class="tbl-wrap"><table class="tbl"><thead><tr><th>List</th><th>Can edit</th></tr></thead><tbody>
           ${ps.map((p) => {
             const eds = T.editors.filter((e) => e.page_person === p.id).map((e) => e.editor);
-            const avail = ps.filter((x) => joined(x) && x.user_id !== p.user_id && profileOf(x)?.role === 'member' && !eds.includes(x.user_id));
+            const avail = people().filter((x) => joined(x) && x.user_id !== p.user_id && profileOf(x)?.role === 'member' && !eds.includes(x.user_id));
+            if (p.kind === 'lab') return `<tr><td>${chip(p.id)}</td><td><span class="small">everyone (add and tick)</span></td></tr>`;
             return `<tr><td>${chip(p.id)}</td><td>
-              <span class="small">${joined(p) ? `${esc(first(personName(p.id)))}, admins` : 'admins'}</span>
+              <span class="small">${p.kind === 'pi' ? 'Tick complete: admins' : joined(p) ? `${esc(first(personName(p.id)))}, admins` : 'admins'}</span>
               ${eds.map((e) => `<span class="tag">${esc(userName(e))}${isAdmin() ? ` <button class="ghost small x" data-revoke="${p.id}|${e}" title="Remove edit access" aria-label="Remove edit access">×</button>` : ''}</span>`).join(' ')}
               ${isAdmin() && avail.length ? `<form class="grant row" data-page="${p.id}">
-                <select name="editor" aria-label="Member to grant edit access"><option value="">+ let someone edit…</option>
+                <select name="editor" aria-label="Member to grant access"><option value="">${p.kind === 'pi' ? '+ let someone tick items…' : '+ let someone edit…'}</option>
                   ${avail.map((x) => `<option value="${x.user_id}">${esc(personName(x.id))}</option>`).join('')}</select>
                 <button class="small">Grant</button></form>` : ''}
             </td></tr>`;
@@ -470,16 +543,24 @@ function settingsView(root) {
 
   root.querySelectorAll('[data-colour]').forEach((b) => (b.onclick = () => colourDialog(b.dataset.colour)));
   root.querySelectorAll('[data-edit-person]').forEach((b) => (b.onclick = () => personDialog(b.dataset.editPerson)));
-  root.querySelectorAll('[data-hide],[data-show]').forEach((b) => (b.onclick = async () => {
-    const pid = b.dataset.hide || b.dataset.show;
-    try { await updatePerson(pid, { active: !!b.dataset.show }); rerender(); }
+  root.querySelectorAll('[data-archive],[data-restore]').forEach((b) => (b.onclick = async () => {
+    const pid = b.dataset.archive || b.dataset.restore;
+    try { await updatePerson(pid, { active: !!b.dataset.restore }); rerender(); }
+    catch (err) { fail(err, 'Not changed'); }
+  }));
+  root.querySelectorAll('[data-private],[data-public]').forEach((b) => (b.onclick = async () => {
+    const pid = b.dataset.private || b.dataset.public;
+    const makePrivate = !!b.dataset.private;
+    if (makePrivate && !(await confirmDialog(`Make ${personName(pid)}’s list private? Other members will no longer see it or its items `
+      + `(also not on the Meetings page). ${personName(pid)}, admins and members given edit access to it still can.`))) return;
+    try { await updatePerson(pid, { private: makePrivate }); toast(makePrivate ? 'List is now private' : 'List is visible to all members', 'ok'); rerender(); }
     catch (err) { fail(err, 'Not changed'); }
   }));
   root.querySelectorAll('[data-remove-person]').forEach((b) => (b.onclick = async () => {
     const pid = b.dataset.removePerson;
     const n = T.items.filter((i) => i.person_id === pid).length;
     if (!(await confirmDialog(`Remove ${personName(pid)} from the to-do site${n ? ` and delete their ${n} to-do item${n > 1 ? 's' : ''}` : ''}? `
-      + 'This cannot be undone. To keep their items, use Hide instead. Their portal access is not changed.'))) return;
+      + 'This cannot be undone. To keep their items, use Archive instead. Their portal access is not changed.'))) return;
     try {
       check(await sb.from('todo_people').delete().eq('id', pid));
       T.people = T.people.filter((p) => p.id !== pid);
@@ -533,12 +614,12 @@ function settingsView(root) {
 
 function personDialog(pid) {
   const p = person(pid);
-  const emailEditable = isAdmin() && !joined(p);
+  const emailEditable = isAdmin() && !joined(p) && !isShared(pid);
   const m = modal(`Edit ${personName(pid)}`, `
     <form id="person">
       <label>Display name<input name="name" maxlength="100" value="${esc(p.name || '')}" placeholder="${esc(profileOf(p)?.full_name || '')}"></label>
-      <label>Email<input name="email" type="email" value="${esc(p.email)}" ${emailEditable ? 'required' : 'disabled'}></label>
-      ${emailEditable ? '' : `<p class="muted small">${joined(p) ? 'Linked to their account, so the email cannot be changed here.' : 'Only admins can change the email.'}</p>`}
+      ${isShared(pid) ? '' : `<label>Email<input name="email" type="email" value="${esc(p.email || '')}" ${emailEditable ? 'required' : 'disabled'}></label>
+      ${emailEditable ? '' : `<p class="muted small">${joined(p) ? 'Linked to their account, so the email cannot be changed here.' : 'Only admins can change the email.'}</p>`}`}
       <div class="row end"><button type="button" class="ghost" data-a="cancel">Cancel</button><button class="primary">Save</button></div>
     </form>`);
   const f = m.el.querySelector('#person');
@@ -592,7 +673,7 @@ function colourDialog(pid) {
 function editDialog(id) {
   const it = T.items.find((x) => x.id === id);
   if (!it) return;
-  const lists = people().filter((p) => canEdit(p.id));
+  const lists = allLists().filter((p) => canEdit(p.id));
   if (!lists.some((p) => p.id === it.person_id) && person(it.person_id)) lists.unshift(person(it.person_id));
   const m = modal('Edit to-do', `
     <form id="edit">
@@ -605,7 +686,7 @@ function editDialog(id) {
           ${lists.map((p) => `<option value="${p.id}" ${p.id === it.person_id ? 'selected' : ''}>${esc(personName(p.id))}</option>`).join('')}
         </select></label>
       </div>
-      <label class="row"><input type="checkbox" name="done" ${it.done ? 'checked' : ''}> Done</label>
+      <label class="row"><input type="checkbox" name="done" ${it.done ? 'checked' : ''} ${canComplete(it) ? '' : 'disabled'}> Done</label>
       <p class="muted small">Recorded ${fmtWhen(it.created_at)}${it.created_by ? ` by ${esc(userName(it.created_by))}` : ''}${it.done ? ` · done ${fmtWhen(it.done_at)}${it.done_by ? ` by ${esc(userName(it.done_by))}` : ''}` : ''}</p>
       <div class="row between">
         ${canDelete(it) ? '<button type="button" class="ghost danger" data-a="delete">Delete</button>' : '<span class="muted small">Only the person who added it, or an admin, can delete it.</span>'}
@@ -617,7 +698,8 @@ function editDialog(id) {
   f.onsubmit = async (e) => {
     e.preventDefault();
     const patch = { title: f.elements.title.value.trim(), details: f.details.value.trim(), due_date: f.due_date.value || null,
-      meeting_date: f.meeting_date.value, done: f.done.checked };
+      meeting_date: f.meeting_date.value };
+    if (!f.done.disabled) patch.done = f.done.checked;
     if (!f.person_id.disabled) patch.person_id = f.person_id.value;
     try { await updateItem(id, patch); m.close(); rerender(); }
     catch (err) { fail(/expected 1 row|PGRST116/i.test(err.message) ? 'You do not have write access to that list' : err, 'Not saved'); }
