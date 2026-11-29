@@ -65,6 +65,8 @@ do $$ begin
   exception when insufficient_privilege then null; end;
   begin update todo_people set email = 'x@y.org' where email = 'stu@lab.org'; assert false, 'member cannot change email';
   exception when insufficient_privilege then null; end;
+  begin update todo_people set description = 'mine' where email = 'stu@lab.org'; assert false, 'member cannot set a list message';
+  exception when insufficient_privilege then null; end;
   begin insert into todo_people(email) values ('friend@lab.org'); assert false, 'member cannot add people';
   exception when insufficient_privilege then null; end;
   begin insert into todo_items(person_id, title) select id, 'x' from todo_people where email = 'new.student@lab.org';
@@ -190,6 +192,10 @@ insert into todo_editors(page_person, editor) select id, '00000000-0000-0000-000
 do $$ begin
   begin insert into todo_people(kind, name) values ('pi', 'Second PI list'); assert false, 'only one PI list';
   exception when unique_violation then null; end;
+  update todo_people set description = 'Let me know what you need' where kind = 'pi';
+  assert (select description from todo_people where kind = 'pi') = 'Let me know what you need', 'admin sets the PI list message';
+  begin update todo_people set description = repeat('x', 501) where kind = 'pi'; assert false, 'message length limited';
+  exception when check_violation then null; end;
 end $$;
 -- student adds to both shared lists
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000000b","role":"authenticated"}',false);

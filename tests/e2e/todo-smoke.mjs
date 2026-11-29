@@ -181,17 +181,28 @@ try {
   // shared lists: admin designates the student to tick PI-list items
   const PIL = await listOf(page, 'pi'), LAB = await listOf(page, 'lab');
   await page.goto(BASE + '#/');
+  await page.waitForSelector('.mcol.shared');
   await page.fill(`form[data-add="${PIL}"] [name=title]`, 'Sign off the ethics amendment');
   await page.press(`form[data-add="${PIL}"] [name=title]`, 'Enter');
   await page.waitForSelector(`${col(PIL)} .item:has-text("Sign off the ethics amendment")`);
-  await page.waitForSelector(`${col(PIL)} .rule:has-text("only people an admin designated can tick")`);
+  await page.waitForSelector(`${col(PIL)} .rule:has-text("Let me know what you need from me, by which time, and I will get it done. -Guiping")`);
+  await page.waitForSelector(`${col(PIL)} .info[title*="only people an admin designated can tick"]`);
+  await page.waitForSelector(`${col(LAB)} .rule:has-text("Thank you for looking after each other")`);
   await page.goto(BASE + '#/settings');
   await page.selectOption(`form.grant[data-page="${PIL}"] select`, STU);
   await page.click(`form.grant[data-page="${PIL}"] button`);
   await page.waitForSelector(`[data-revoke="${PIL}|${STU}"]`);
   if (await page.locator(`form.grant[data-page="${LAB}"]`).count()) throw new Error('Lab list needs no designations');
   if (await page.locator(`[data-remove-person="${PIL}"]`).count()) throw new Error('shared lists cannot be removed');
-  ok('admin adds to the PI list and designates who can tick its items');
+  await page.click(`[data-edit-person="${LAB}"]`);
+  await page.fill('#person [name=description]', 'Lab first, coffee second.');
+  await page.click('#person button.primary');
+  await page.goto(BASE + '#/');
+  await page.waitForSelector(`${col(LAB)} .rule:has-text("Lab first, coffee second.")`);
+  await page.goto(BASE + '#/m/' + PIL);
+  await page.waitForSelector('.list-message:has-text("I will get it done. -Guiping")');
+  await page.waitForSelector('.member-head :text("Ticking complete: admins")');
+  ok('admin adds to the PI list, designates who can tick, and edits a list message; rules shown on the list page');
 
   // private list: shown to the admin in a separate section
   await page.goto(BASE + '#/settings');
